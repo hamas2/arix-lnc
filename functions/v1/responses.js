@@ -15,6 +15,7 @@ import {
 } from "../_shared/agent.js";
 import { requestDarkPsWsStream } from "../_shared/darkps-ws.js";
 import { callOllamaNative } from "../_shared/ollama.js";
+import { generateIdentityRefusal } from "../_shared/refusal.js";
 
 function textFromContent(content) {
   if (typeof content === "string") return content;
@@ -258,7 +259,7 @@ export async function onRequestPost({ request, env }) {
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const internalMessages = toMessages(body);
   if (hasIdentityOverride(internalMessages)) {
-    const refusal = "أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.";
+    const refusal = await generateIdentityRefusal(selected, env);
     const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
     const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
     const created = Math.floor(Date.now() / 1000);

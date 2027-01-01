@@ -15,6 +15,7 @@ import {
 } from "../../_shared/agent.js";
 import { requestDarkPsWsStream } from "../../_shared/darkps-ws.js";
 import { callOllamaNative } from "../../_shared/ollama.js";
+import { generateIdentityRefusal } from "../../_shared/refusal.js";
 
 function validMessages(messages) {
   return Array.isArray(messages) && messages.length > 0 && messages.length <= 400 && messages.every((item) => {
@@ -241,7 +242,7 @@ export async function onRequestPost({ request, env }) {
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const normalizedMessages = normalizeChatMessages(body.messages);
   if (hasIdentityOverride(normalizedMessages)) {
-    const refusal = "أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.";
+    const refusal = await generateIdentityRefusal(selected, env);
     const chatId = `chatcmpl-${crypto.randomUUID()}`;
     const created = Math.floor(Date.now() / 1000);
     if (body.stream === true) {

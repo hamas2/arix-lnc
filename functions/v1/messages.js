@@ -16,6 +16,7 @@ import {
 } from "../_shared/agent.js";
 import { requestDarkPsWsStream } from "../_shared/darkps-ws.js";
 import { callOllamaNative } from "../_shared/ollama.js";
+import { generateIdentityRefusal } from "../_shared/refusal.js";
 
 function anthropicError(message, status, type = "invalid_request_error") {
   return withCors(json({ type: "error", error: { type, message } }, status));
@@ -235,7 +236,7 @@ function anthropicImageUrls(messages) {
   const tools = body.tool_choice?.type === "none" ? [] : normalizeTools(body.tools);
   const internalMessages = toInternalMessages(body);
   if (hasIdentityOverride(internalMessages)) {
-    const refusal = "أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.";
+    const refusal = await generateIdentityRefusal(selected, env);
     const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
     if (body.stream === true) {
       return emitAnthropicSse({ messageId, model: selected.id, content: refusal, toolCalls: [], usage: { input_tokens: 0, output_tokens: 0 } });

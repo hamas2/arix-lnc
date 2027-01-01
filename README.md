@@ -31,6 +31,8 @@
 
    `https://your-domain/v1`
 
+اختياريًا، أضف متغيرًا نصيًا باسم `ARIX_SYSTEM_CONTEXT` من `Variables and Secrets` لتحديد سياق عام يضاف لكل محادثة، مثل شخصية المساعد أو قواعد الإجابة. لا تضع فيه أسرارًا.
+
 ## استخدام API
 
 ```bash
@@ -47,6 +49,8 @@ curl https://your-domain/v1/chat/completions \
     "messages": [{"role": "user", "content": "هلا"}]
   }'
 ```
+
+التفكير المتقدم متاح على `arix-vertex-v1` عبر `reasoning_effort` بقيم `low` أو `medium` أو `high` أو `max`. بقية النماذج تعمل بوضع الإكمال العادي. تستخدم البوابة `keep_alive` لمدة 15 دقيقة لتقليل وقت تحميل النموذج من الخادم الخارجي.
 
 ## تشغيل محلي
 

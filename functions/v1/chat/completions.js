@@ -1,4 +1,4 @@
-import { MODELS, UPSTREAMS } from "../../_shared/models.js";
+import { DEFAULT_SYSTEM_CONTEXT, MODELS, UPSTREAMS } from "../../_shared/models.js";
 import { apiError, corsHeaders, json, readJson, withCors } from "../../_shared/http.js";
 import { sha256 } from "../../_shared/auth.js";
 
@@ -14,6 +14,19 @@ async function authorized(request, env) {
 function validMessages(messages) {
   return Array.isArray(messages) && messages.length > 0 && messages.length <= 50 && messages.every((item) =>
     item && ["system", "user", "assistant"].includes(item.role) && typeof item.content === "string" && item.content.length <= 40_000);
+}
+
+function withSystemContext(messages, env) {
+  const context = typeof env.ARIX_SYSTEM_CONTEXT === "string" && env.ARIX_SYSTEM_CONTEXT.trim() ? env.ARIX_SYSTEM_CONTEXT.trim() : DEFAULT_SYSTEM_CONTEXT;
+  return context ? [{ role: "system", content: context }, ...messages] : messages;
+}
+
+function thinkingLevel(body, selected) {
+  if (!selected.supportsThinking) return undefined;
+  const requested = body.reasoning_effort || body.reasoning?.effort;
+  if (requested === "low" || requested === "medium" || requested === "high" || requested === "max") return requested;
+  if (requested === "xhigh") return "max";
+  return body.think === true ? "high" : undefined;
 }
 
 function openAIError(message, status, code) { return withCors(apiError(message, status, code)); }
@@ -84,12 +97,14 @@ export async function onRequestPost({ request, env }) {
   const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return openAIError("temperature must be between 0 and 2.", 400, "invalid_request_error");
   const upstreamUrl = `${UPSTREAMS[selected.host]}/api/chat`;
+  const upstreamMessages = withSystemContext(body.messages, env);
+  const think = thinkingLevel(body, selected);
   let upstream;
   try {
     upstream = await fetch(upstreamUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: selected.source, messages: body.messages, stream: body.stream === true, options: { num_predict: numPredict, temperature } }),
+      body: JSON.stringify({ model: selected.source, messages: upstreamMessages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
       signal: AbortSignal.timeout(120_000),
     });
   } catch {

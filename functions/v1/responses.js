@@ -1,4 +1,4 @@
-import { MODELS, UPSTREAMS } from "../_shared/models.js";
+import { DEFAULT_SYSTEM_CONTEXT, MODELS, UPSTREAMS } from "../_shared/models.js";
 import { sha256 } from "../_shared/auth.js";
 import { apiError, corsHeaders, json, readJson, withCors } from "../_shared/http.js";
 
@@ -34,6 +34,19 @@ function toMessages(body) {
     }
   }
   return messages;
+}
+
+function thinkingLevel(body, selected) {
+  if (!selected.supportsThinking) return undefined;
+  const requested = body.reasoning_effort || body.reasoning?.effort;
+  if (requested === "low" || requested === "medium" || requested === "high" || requested === "max") return requested;
+  if (requested === "xhigh") return "max";
+  return body.think === true ? "high" : undefined;
+}
+
+function withSystemContext(messages, env) {
+  const context = typeof env.ARIX_SYSTEM_CONTEXT === "string" && env.ARIX_SYSTEM_CONTEXT.trim() ? env.ARIX_SYSTEM_CONTEXT.trim() : DEFAULT_SYSTEM_CONTEXT;
+  return context ? [{ role: "system", content: context }, ...messages] : messages;
 }
 
 function responseEvent(type, data) {
@@ -124,7 +137,7 @@ export async function onRequestPost({ request, env }) {
   }
   const selected = MODELS.find((model) => model.id === body.model);
   if (!selected) return withCors(apiError("Unknown model. Use GET /v1/models to list available models.", 400, "model_not_found"));
-  const messages = toMessages(body);
+  const messages = withSystemContext(toMessages(body), env);
   if (!messages.length || messages.some((message) => message.content.length > 40_000)) {
     return withCors(apiError("input must contain readable text.", 400, "invalid_request_error"));
   }
@@ -134,11 +147,12 @@ export async function onRequestPost({ request, env }) {
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return withCors(apiError("temperature must be between 0 and 2.", 400, "invalid_request_error"));
 
   let upstream;
+  const think = thinkingLevel(body, selected);
   try {
     upstream = await fetch(`${UPSTREAMS[selected.host]}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: selected.source, messages, stream: body.stream === true, options: { num_predict: numPredict, temperature } }),
+      body: JSON.stringify({ model: selected.source, messages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
       signal: AbortSignal.timeout(120_000),
     });
   } catch {

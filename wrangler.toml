@@ -1,3 +1,8 @@
 name = "arix-lnc"
 compatibility_date = "2026-12-24"
 pages_build_output_dir = "public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "arix-lnc"
+database_id = "edcbd9cc-fa59-46ef-835f-23a3570697c7"

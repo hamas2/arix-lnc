@@ -13,3 +13,6 @@
 .user-banner-actions button { border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--muted); padding: 6px 9px; font-size: .68rem; }
 .conn-label { margin-bottom: 5px; color: var(--muted); font-size: .68rem; }
 .connection-summary { margin-bottom: 16px; }
+html, body { touch-action: manipulation; }
+* { -webkit-tap-highlight-color: transparent; }
+input, textarea, select { caret-color: var(--gold); }

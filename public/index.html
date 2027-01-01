@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#010101">
   <meta name="description" content="Arix Gateway يربط تطبيقاتك بواجهة API متوافقة مع OpenAI ومجموعة نماذج عبر مفتاح واحد.">
   <meta property="og:title" content="Arix Gateway — مفاتيح API ونماذجك">
@@ -36,7 +36,7 @@
   <main id="main">
     <section class="hero container" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="live-dot"></span> بوابة نماذج Arix <span class="eyebrow-rule"></span> إصدار تجريبي</p>
+        <p class="eyebrow"><span class="live-dot"></span> بوابة نماذج Arix <span class="eyebrow-rule"></span> جاهزة للاستخدام</p>
         <h1 id="hero-title">مفتاح واحد.<br><span>نماذجك بكل مكان.</span></h1>
         <p class="hero-lede">واجهة API موحّدة ومتوافقة مع OpenAI. أنشئ مفتاحك، اختر نموذج Arix، واستخدمه في أي تطبيق يقبل <bdi>Base URL</bdi> مخصصًا.</p>
         <div class="hero-actions">
@@ -55,7 +55,7 @@
         <div class="gateway-card">
           <div class="gateway-top"><span class="gateway-symbol">A</span><span class="gateway-status"><i></i> البوابة جاهزة</span><span class="more-dots" aria-hidden="true">···</span></div>
           <div class="gateway-label">نقطة الاتصال</div>
-          <div class="endpoint-line"><span>POST</span><code dir="ltr">/v1/chat/completions</code><button class="copy-inline" type="button" data-copy="https://your-domain/v1/chat/completions" aria-label="نسخ مسار API">⧉</button></div>
+          <div class="endpoint-line"><span>POST</span><code dir="ltr">https://arix.us.ci/v1/chat/completions</code><button class="copy-inline" type="button" data-copy="https://arix.us.ci/v1/" aria-label="نسخ Base URL">⧉</button></div>
           <div class="gateway-divider"></div>
           <div class="gateway-label">نماذج جاهزة للاستخدام</div>
           <div class="mini-models">
@@ -81,12 +81,12 @@
         </div>
         <div class="model-table-wrap">
           <div class="model-table-head"><span>النموذج</span><span>الفئة</span><span>التوفر</span></div>
-          <div class="model-row"><div class="model-title"><span class="table-sigil">01</span><bdi>arix-nova-v1</bdi></div><span class="model-type">خفيف وسريع</span><span class="state-pill state-preview"><i></i> تجريبي</span></div>
-          <div class="model-row"><div class="model-title"><span class="table-sigil">02</span><bdi>arix-forge-v1</bdi></div><span class="model-type">محادثة عامة</span><span class="state-pill state-preview"><i></i> تجريبي</span></div>
-          <div class="model-row"><div class="model-title"><span class="table-sigil">03</span><bdi>arix-orbit-v1</bdi></div><span class="model-type">مهام أوسع</span><span class="state-pill state-preview"><i></i> تجريبي</span></div>
-          <div class="model-row"><div class="model-title"><span class="table-sigil">04</span><bdi>arix-halo-v1</bdi></div><span class="model-type">محادثة متعددة</span><span class="state-pill state-preview"><i></i> تجريبي</span></div>
-          <div class="model-row"><div class="model-title"><span class="table-sigil">05</span><bdi>arix-pulse-v1</bdi></div><span class="model-type">استجابة سريعة</span><span class="state-pill state-preview"><i></i> تجريبي</span></div>
-          <div class="model-row"><div class="model-title"><span class="table-sigil">06</span><bdi>arix-vertex-v1</bdi></div><span class="model-type">قدرة موسعة</span><span class="state-pill state-preview"><i></i> تجريبي</span></div>
+          <div class="model-row"><div class="model-title"><span class="table-sigil">01</span><bdi>arix-nova-v1</bdi></div><span class="model-type">خفيف وسريع</span><span class="state-pill state-preview"><i></i> متاح</span></div>
+          <div class="model-row"><div class="model-title"><span class="table-sigil">02</span><bdi>arix-forge-v1</bdi></div><span class="model-type">برمجة ووكلاء</span><span class="state-pill state-preview"><i></i> جاهز</span></div>
+          <div class="model-row"><div class="model-title"><span class="table-sigil">03</span><bdi>arix-orbit-v1</bdi></div><span class="model-type">سياق أوسع</span><span class="state-pill state-preview"><i></i> متاح</span></div>
+          <div class="model-row"><div class="model-title"><span class="table-sigil">04</span><bdi>arix-halo-v1</bdi></div><span class="model-type">محادثة متعددة</span><span class="state-pill state-preview"><i></i> جاهز</span></div>
+          <div class="model-row"><div class="model-title"><span class="table-sigil">05</span><bdi>arix-pulse-v1</bdi></div><span class="model-type">استجابة سريعة</span><span class="state-pill state-preview"><i></i> متاح</span></div>
+          <div class="model-row"><div class="model-title"><span class="table-sigil">06</span><bdi>arix-vertex-v1</bdi></div><span class="model-type">تفكير وقدرة موسعة</span><span class="state-pill state-preview"><i></i> جاهز</span></div>
         </div>
         <p class="model-footnote"><span>ⓘ</span> هذه النماذج تستضيفها خوادم خارجية. لا ترسل معلومات شخصية أو أسرارًا؛ التوفر والخصوصية والأداء تابع لمشغّلي تلك الخوادم.</p>
       </div>
@@ -149,7 +149,7 @@ print(reply.choices[0].message.content)</code></pre>
     </section>
   </main>
 
-  <footer class="site-footer"><div class="container footer-inner"><a class="brand footer-brand" href="#top"><span class="brand-mark" aria-hidden="true">A</span><span class="brand-name">arix<span>gateway</span></span></a><p>بوابة تجريبية لربط واجهاتك بنماذج خارجية.</p><a href="#top" class="back-top">للأعلى ↑</a></div><div class="container footer-bottom"><span>© 2027 Arix Gateway</span><span>لا تضع أسرار أو بيانات خاصة في الطلبات.</span></div></footer>
+  <footer class="site-footer"><div class="container footer-inner"><a class="brand footer-brand" href="#top"><span class="brand-mark" aria-hidden="true">A</span><span class="brand-name">arix<span>gateway</span></span></a><p>بوابة موحدة لربط تطبيقاتك بنماذج Arix.</p><a href="#top" class="back-top">للأعلى ↑</a></div><div class="container footer-bottom"><span>© 2027 Arix Gateway</span><span>لا تضع أسرار أو بيانات خاصة في الطلبات.</span></div></footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

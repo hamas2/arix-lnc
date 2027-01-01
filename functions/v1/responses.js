@@ -2,6 +2,7 @@ import { DEFAULT_SYSTEM_CONTEXT, MODELS, UPSTREAMS } from "../_shared/models.js"
 import { sha256 } from "../_shared/auth.js";
 import { apiError, corsHeaders, json, readJson, withCors } from "../_shared/http.js";
 import { collectDarkPs, requestDarkPs, streamDarkPs } from "../_shared/darkps.js";
+import { agentMessages, cleanToolText, normalizeTools, parseToolCalls } from "../_shared/agent.js";
 
 async function authorized(request, env) {
   const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") || "");
@@ -29,6 +30,14 @@ function toMessages(body) {
   } else if (Array.isArray(body.input)) {
     for (const item of body.input) {
       if (!item || typeof item !== "object") continue;
+      if (item.type === "function_call_output") {
+        messages.push({ role: "tool", content: typeof item.output === "string" ? item.output : JSON.stringify(item.output ?? "") });
+        continue;
+      }
+      if (item.type === "function_call") {
+        messages.push({ role: "assistant", content: `<tool_call>${JSON.stringify({ name: item.name, arguments: item.arguments || {} })}</tool_call>` });
+        continue;
+      }
       const role = ["system", "user", "assistant"].includes(item.role) ? item.role : "user";
       const content = textFromContent(item.content ?? item.text);
       if (content) messages.push({ role, content });
@@ -151,14 +160,18 @@ export async function onRequestPost({ request, env }) {
   const numPredict = Number.isFinite(requestedTokens) ? Math.min(1024, Math.max(1, Math.floor(requestedTokens))) : 512;
   const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return withCors(apiError("temperature must be between 0 and 2.", 400, "invalid_request_error"));
+  const responseTools = Array.isArray(body.tools) ? body.tools.map((tool) => tool?.type === "function" && !tool.function ? { type: "function", function: tool } : tool) : body.tools;
+  const tools = normalizeTools(responseTools);
+  if (Array.isArray(body.tools) && body.tools.length && !tools.length) return withCors(apiError("tools must contain valid function definitions.", 400, "invalid_request_error"));
+  const agentMessagesWithTools = agentMessages(messages, tools);
 
   const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
   const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
   const responseCreated = Math.floor(Date.now() / 1000);
   if (env.DARKPS_ENABLED !== "false") {
     try {
-      const darkResponse = await requestDarkPs(messages, env, inputImageUrls(body.input));
-      if (body.stream === true) {
+      const darkResponse = await requestDarkPs(agentMessagesWithTools, env, inputImageUrls(body.input));
+      if (body.stream === true && !tools.length) {
         const initial = [
           responseEvent("response.created", { response: { id: responseId, object: "response", created_at: responseCreated, status: "in_progress", model: selected.id, output: [] } }),
           responseEvent("response.output_item.added", { response_id: responseId, output_index: 0, item: { id: messageId, type: "message", status: "in_progress", role: "assistant", content: [] } }),
@@ -179,7 +192,25 @@ export async function onRequestPost({ request, env }) {
         return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
       }
       const content = await collectDarkPs(darkResponse);
-      if (content) return withCors(json({ id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] }], output_text: content, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }));
+      if (content) {
+        const toolCalls = parseToolCalls(content, tools);
+        if (toolCalls.length) {
+          const output = toolCalls.map((call) => ({ id: call.id, type: "function_call", status: "completed", call_id: call.id, name: call.function.name, arguments: call.function.arguments }));
+          if (body.stream === true) {
+            const events = [responseEvent("response.created", { response: { id: responseId, object: "response", created_at: responseCreated, status: "in_progress", model: selected.id, output: [] } })];
+            output.forEach((item, index) => {
+              events.push(responseEvent("response.output_item.added", { response_id: responseId, output_index: index, item: { ...item, status: "in_progress" } }));
+              events.push(responseEvent("response.function_call_arguments.delta", { response_id: responseId, item_id: item.id, output_index: index, delta: item.arguments }));
+              events.push(responseEvent("response.function_call_arguments.done", { response_id: responseId, item_id: item.id, output_index: index, name: item.name, arguments: item.arguments }));
+              events.push(responseEvent("response.output_item.done", { response_id: responseId, output_index: index, item }));
+            });
+            events.push(responseEvent("response.completed", { response: { id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output } }), "data: [DONE]\n\n");
+            return withCors(new Response(events.join(""), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform" } }));
+          }
+          return withCors(json({ id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output, output_text: "", usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }));
+        }
+        return withCors(json({ id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] }], output_text: content, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }));
+      }
     } catch { /* Fall back to Ollama if the fast provider is unavailable. */ }
   }
 
@@ -189,7 +220,7 @@ export async function onRequestPost({ request, env }) {
     upstream = await fetch(`${UPSTREAMS[selected.host]}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: selected.source, messages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
+      body: JSON.stringify({ model: selected.source, messages: agentMessagesWithTools, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
@@ -201,6 +232,10 @@ export async function onRequestPost({ request, env }) {
   try { result = await upstream.json(); } catch { return withCors(apiError("The upstream model returned an invalid response.", 502, "upstream_error")); }
   const content = result.message?.content;
   if (typeof content !== "string") return withCors(apiError("The upstream model returned an empty response.", 502, "upstream_error"));
+  const toolCalls = parseToolCalls(content, tools);
+  if (toolCalls.length) {
+    return withCors(json({ id: `resp_${crypto.randomUUID().replaceAll("-", "")}`, object: "response", created_at: Math.floor(Date.now() / 1000), status: "completed", model: selected.id, output: toolCalls.map((call) => ({ id: call.id, type: "function_call", status: "completed", call_id: call.id, name: call.function.name, arguments: call.function.arguments })), output_text: "", usage: { input_tokens: result.prompt_eval_count || 0, output_tokens: result.eval_count || 0, total_tokens: (result.prompt_eval_count || 0) + (result.eval_count || 0) } }));
+  }
   const ollamaCreated = Math.floor(Date.now() / 1000);
   return withCors(json({
     id: `resp_${crypto.randomUUID().replaceAll("-", "")}`,

@@ -8,6 +8,7 @@
 - تخزين بصمة المفتاح في Cloudflare D1 فقط؛ المفتاح الكامل يظهر مرة واحدة عند إنشائه.
 - `GET /v1/models` لعرض أسماء Arix العامة.
 - `POST /v1/chat/completions` بصيغة OpenAI، مع دعم `stream: true`.
+- توافق الوكلاء: `tools` و`tool_choice` ونتائج `tool_calls` في Chat، و`function_call` في Responses.
 - واجهة عربية RTL متجاوبة تعمل من مجلد `public`.
 
 الأسماء العامة لا تكشف أسماء النماذج الداخلية:
@@ -49,6 +50,28 @@ curl https://your-domain/v1/chat/completions \
     "messages": [{"role": "user", "content": "هلا"}]
   }'
 ```
+
+### أدوات الوكلاء
+
+أرسل تعريفات الأدوات بنفس صيغة OpenAI. DarkPs لا ينفذ الأداة بنفسه؛ يرجع طلب الاستدعاء فقط، ثم ينفذه برنامج الوكيل ويرسل رسالة `role: tool` في الطلب التالي. هذا يمنع الخادم من الوصول إلى جهازك أو تنفيذ أوامر غير مصرح بها.
+
+```json
+{
+  "model": "arix-vertex-v1",
+  "messages": [{"role":"user","content":"ما الطقس في بغداد؟"}],
+  "tools": [{
+    "type": "function",
+    "function": {
+      "name": "get_weather",
+      "description": "Get current weather",
+      "parameters": {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}
+    }
+  ]},
+  "tool_choice": "auto"
+}
+```
+
+إذا قرر النموذج استخدام الأداة، يكون الرد القياسي `finish_reason: "tool_calls"` وبداخله `message.tool_calls`. يمكن استخدام نفس عنوان `/v1` مع أطر الوكلاء التي تدعم OpenAI Chat Completions، أو `/v1/responses` مع عناصر `function_call` و`function_call_output`.
 
 التفكير المتقدم متاح على `arix-vertex-v1` عبر `reasoning_effort` بقيم `low` أو `medium` أو `high` أو `max`. بقية النماذج تعمل بوضع الإكمال العادي. تستخدم البوابة `keep_alive` لمدة 15 دقيقة لتقليل وقت تحميل النموذج من الخادم الخارجي.
 

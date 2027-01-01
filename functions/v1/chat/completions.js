@@ -2,6 +2,7 @@ import { DEFAULT_SYSTEM_CONTEXT, MODELS, UPSTREAMS } from "../../_shared/models.
 import { apiError, corsHeaders, json, readJson, withCors } from "../../_shared/http.js";
 import { sha256 } from "../../_shared/auth.js";
 import { collectDarkPs, requestDarkPs, streamDarkPs } from "../../_shared/darkps.js";
+import { agentMessages, cleanToolText, normalizeTools, parseToolCalls } from "../../_shared/agent.js";
 
 async function authorized(request, env) {
   const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") || "");
@@ -14,7 +15,8 @@ async function authorized(request, env) {
 
 function validMessages(messages) {
   return Array.isArray(messages) && messages.length > 0 && messages.length <= 50 && messages.every((item) => {
-    if (!item || !["system", "user", "assistant"].includes(item.role)) return false;
+    if (!item || !["system", "user", "assistant", "tool"].includes(item.role)) return false;
+    if (item.content === null && item.role === "assistant" && Array.isArray(item.tool_calls)) return item.tool_calls.length <= 8;
     if (typeof item.content === "string") return item.content.length <= 40_000;
     if (!Array.isArray(item.content) || item.content.length > 8) return false;
     return item.content.every((part) => part && typeof part === "object" && (typeof part.text === "string" || part.type === "image_url"));
@@ -103,13 +105,16 @@ export async function onRequestPost({ request, env }) {
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return openAIError("temperature must be between 0 and 2.", 400, "invalid_request_error");
   const upstreamUrl = `${UPSTREAMS[selected.host]}/api/chat`;
   const upstreamMessages = withSystemContext(body.messages, env);
+  const tools = normalizeTools(body.tools);
+  if (Array.isArray(body.tools) && body.tools.length && !tools.length) return openAIError("tools must contain valid function definitions.", 400, "invalid_request_error");
+  const agentUpstreamMessages = agentMessages(upstreamMessages, tools);
   const think = thinkingLevel(body, selected);
   const chatId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
   if (env.DARKPS_ENABLED !== "false") {
     try {
-      const darkResponse = await requestDarkPs(upstreamMessages, env);
-      if (body.stream === true) {
+      const darkResponse = await requestDarkPs(agentUpstreamMessages, env);
+      if (body.stream === true && !tools.length) {
         const stream = streamDarkPs(
           darkResponse,
           (text) => `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })}\n\n`,
@@ -118,7 +123,16 @@ export async function onRequestPost({ request, env }) {
         return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
       }
       const content = await collectDarkPs(darkResponse);
-      if (content) return withCors(json({ id: chatId, object: "chat.completion", created, model: selected.id, choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
+      if (content) {
+        const toolCalls = parseToolCalls(content, tools);
+        const message = toolCalls.length ? { role: "assistant", content: cleanToolText(content, toolCalls), tool_calls: toolCalls } : { role: "assistant", content };
+        if (body.stream === true) {
+          const delta = toolCalls.length ? { role: "assistant", tool_calls: toolCalls.map((call, index) => ({ index, id: call.id, type: "function", function: call.function })) } : { content };
+          const chunk = { id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta, finish_reason: toolCalls.length ? "tool_calls" : "stop" }] };
+          return withCors(new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform" } }));
+        }
+        return withCors(json({ id: chatId, object: "chat.completion", created, model: selected.id, choices: [{ index: 0, message, finish_reason: toolCalls.length ? "tool_calls" : "stop" }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
+      }
     } catch { /* Fall back to Ollama if the fast provider is unavailable. */ }
   }
   let upstream;
@@ -126,7 +140,7 @@ export async function onRequestPost({ request, env }) {
     upstream = await fetch(upstreamUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: selected.source, messages: upstreamMessages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
+      body: JSON.stringify({ model: selected.source, messages: agentUpstreamMessages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
@@ -139,12 +153,14 @@ export async function onRequestPost({ request, env }) {
   try { result = await upstream.json(); } catch { return openAIError("The upstream model returned an invalid response.", 502, "upstream_error"); }
   const content = result.message?.content;
   if (typeof content !== "string") return openAIError("The upstream model returned an empty response.", 502, "upstream_error");
+  const toolCalls = parseToolCalls(content, tools);
+  const message = toolCalls.length ? { role: "assistant", content: cleanToolText(content, toolCalls), tool_calls: toolCalls } : { role: "assistant", content };
   return withCors(json({
     id: `chatcmpl-${crypto.randomUUID()}`,
     object: "chat.completion",
     created: Math.floor(Date.now() / 1000),
     model: selected.id,
-    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+    choices: [{ index: 0, message, finish_reason: toolCalls.length ? "tool_calls" : "stop" }],
     usage: { prompt_tokens: result.prompt_eval_count || 0, completion_tokens: result.eval_count || 0, total_tokens: (result.prompt_eval_count || 0) + (result.eval_count || 0) },
   }));
 }

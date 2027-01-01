@@ -15,6 +15,8 @@
 
 `arix-nova-v1`, `arix-forge-v1`, `arix-orbit-v1`, `arix-halo-v1`, `arix-pulse-v1`, `arix-vertex-v1`.
 
+تستخدم هذه الأسماء الآن قناة DarkPs WebSocket السريعة مع التوزيع التالي: Nova على DeepSeek R1، Forge على DeepSeek V3، Orbit على Gemini Flash Lite، Halo على Grok Fast، Pulse على GPT Nano، وVertex على DeepSeek R1 للتفكير. إذا تعذر WebSocket يرجع الطلب تلقائياً إلى قناة DarkPs HTTP ثم Ollama. لتعطيل قناة WebSocket أضف متغيراً نصياً `DARKPS_WS_ENABLED=false`.
+
 ## إعداد Cloudflare Pages
 
 1. أنشئ قاعدة D1 باسم `arix-lnc`.

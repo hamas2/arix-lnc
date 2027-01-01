@@ -1,10 +1,10 @@
 export const MODELS = [
-  { id: "arix-nova-v1", label: "Arix Nova", source: "smollm2:135m", host: "second", supportsThinking: false },
-  { id: "arix-forge-v1", label: "Arix Forge", source: "qwen2.5:7b", host: "second", supportsThinking: false },
-  { id: "arix-orbit-v1", label: "Arix Orbit", source: "qwen2.5:14b", host: "second", supportsThinking: false },
-  { id: "arix-halo-v1", label: "Arix Halo", source: "gemma4:e4b", host: "second", supportsThinking: false },
-  { id: "arix-pulse-v1", label: "Arix Pulse", source: "pool-qwen3:latest", host: "second", supportsThinking: false },
-  { id: "arix-vertex-v1", label: "Arix Vertex", source: "pool-qwen4:latest", host: "second", supportsThinking: true },
+  { id: "arix-nova-v1", label: "Arix Nova", source: "smollm2:135m", darkPsModel: "deepseek-r1", host: "second", supportsThinking: true },
+  { id: "arix-forge-v1", label: "Arix Forge", source: "qwen2.5:7b", darkPsModel: "deepseek-v3", host: "second", supportsThinking: true },
+  { id: "arix-orbit-v1", label: "Arix Orbit", source: "qwen2.5:14b", darkPsModel: "gemini-2.5-flash-lite", host: "second", supportsThinking: false },
+  { id: "arix-halo-v1", label: "Arix Halo", source: "gemma4:e4b", darkPsModel: "grok-4-fast", host: "second", supportsThinking: false },
+  { id: "arix-pulse-v1", label: "Arix Pulse", source: "pool-qwen3:latest", darkPsModel: "gpt-5-nano", host: "second", supportsThinking: false },
+  { id: "arix-vertex-v1", label: "Arix Vertex", source: "pool-qwen4:latest", darkPsModel: "deepseek-r1", host: "second", supportsThinking: true },
 ];
 
 export const UPSTREAMS = {

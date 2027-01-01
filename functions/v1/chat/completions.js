@@ -3,6 +3,7 @@ import { apiError, corsHeaders, json, readJson, withCors } from "../../_shared/h
 import { sha256 } from "../../_shared/auth.js";
 import { collectDarkPs, requestDarkPs, streamDarkPs } from "../../_shared/darkps.js";
 import { agentMessages, cleanToolText, normalizeTools, parseToolCalls } from "../../_shared/agent.js";
+import { requestDarkPsWs } from "../../_shared/darkps-ws.js";
 
 async function authorized(request, env) {
   const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") || "");
@@ -111,6 +112,13 @@ export async function onRequestPost({ request, env }) {
   const think = thinkingLevel(body, selected);
   const chatId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
+  const imageUrls = body.messages.flatMap((message) => Array.isArray(message.content) ? message.content.map((part) => part?.image_url?.url || part?.image_url).filter((url) => typeof url === "string" && /^https?:\/\//i.test(url)).slice(0, 3) : []);
+  if (!tools.length && selected.darkPsModel) {
+    try {
+      const content = await requestDarkPsWs(agentUpstreamMessages, selected.darkPsModel, imageUrls, env);
+      if (content) return withCors(json({ id: chatId, object: "chat.completion", created, model: selected.id, choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
+    } catch { /* Use the HTTP DarkPs provider when the WebSocket provider is unavailable. */ }
+  }
   if (env.DARKPS_ENABLED !== "false") {
     try {
       const darkResponse = await requestDarkPs(agentUpstreamMessages, env);

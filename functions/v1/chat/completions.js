@@ -251,7 +251,7 @@ export async function onRequestPost({ request, env }) {
       .filter((url) => typeof url === "string" && (/^https?:\/\//i.test(url) || /^data:image\//i.test(url)))
     : []).slice(0, 3);
 
-  if (tools.length && selected.nativeTools && env.OLLAMA_TOOLS_FIRST !== "false") {
+  if (tools.length && selected.nativeTools && env.OLLAMA_TOOLS_FIRST === "true") {
     try {
       const nativeRes = await callOllamaNative({
         upstreamUrl,
@@ -262,7 +262,7 @@ export async function onRequestPost({ request, env }) {
         numPredict,
         temperature,
         keepAlive: -1,
-        timeoutMs: 60_000,
+        timeoutMs: 15_000,
       });
       const resolvedCalls = nativeRes.toolCalls.length ? nativeRes.toolCalls : parseToolCalls(nativeRes.content, tools);
       const cleaned = resolvedCalls.length ? cleanToolText(nativeRes.content, resolvedCalls) : nativeRes.content;

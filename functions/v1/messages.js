@@ -247,7 +247,7 @@ function anthropicImageUrls(messages) {
 
   const think = thinkingLevel(body, selected);
   const ollamaUrl = `${UPSTREAMS[selected.host]}/api/chat`;
-  if (tools.length && selected.nativeTools && env.OLLAMA_TOOLS_FIRST !== "false") {
+  if (tools.length && selected.nativeTools && env.OLLAMA_TOOLS_FIRST === "true") {
     try {
       const nativeRes = await callOllamaNative({
         upstreamUrl: ollamaUrl,
@@ -258,7 +258,7 @@ function anthropicImageUrls(messages) {
         numPredict,
         temperature,
         keepAlive: -1,
-        timeoutMs: 60_000,
+        timeoutMs: 15_000,
       });
       const resolvedCalls = nativeRes.toolCalls.length ? nativeRes.toolCalls : parseToolCalls(nativeRes.content, tools);
       const usage = { input_tokens: nativeRes.promptTokens, output_tokens: nativeRes.outputTokens };

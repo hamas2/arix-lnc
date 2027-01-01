@@ -32,7 +32,7 @@ export async function requestDarkPs(messages, env, extraFileUrls = []) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(darkPsPayload(messages, extraFileUrls)),
-    signal: AbortSignal.timeout(45_000),
+    signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error(`darkps_status_${response.status}`);
   return response;

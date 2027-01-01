@@ -127,7 +127,7 @@ export async function onRequestPost({ request, env }) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: selected.source, messages: upstreamMessages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     return openAIError("The selected upstream model is unavailable right now.", 502, "upstream_unavailable");

@@ -214,7 +214,7 @@ export async function requestDarkPsWsStream(messages, model, imageUrls = [], env
       reject(new Error(reason));
     };
 
-    const firstTimer = setTimeout(() => failBeforeStart("darkps_ws_first_token_timeout"), 8_000);
+    const firstTimer = setTimeout(() => failBeforeStart("darkps_ws_first_token_timeout"), 4_500);
     const totalTimer = setTimeout(closeAll, 60_000);
 
     const startStream = (firstText) => {

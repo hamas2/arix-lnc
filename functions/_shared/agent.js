@@ -127,11 +127,12 @@ function compactToolsForPrompt(tools) {
     const props = tool.function.parameters?.properties || {};
     const compactProps = {};
     for (const [k, v] of Object.entries(props)) {
-      compactProps[k] = { type: v?.type || "string" };
+      const desc = typeof v?.description === "string" ? v.description.replace(/\s+/g, " ").slice(0, 60) : "";
+      compactProps[k] = { type: v?.type || "string", ...(desc ? { description: desc } : {}) };
     }
     return {
       name: tool.function.name,
-      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 100),
+      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 120),
       parameters: {
         type: "object",
         properties: compactProps,
@@ -145,9 +146,9 @@ export function agentSystemContext(tools, toolChoice = "auto") {
   if (!tools.length) return "";
   const normalizedChoice = normalizeToolChoice(toolChoice);
   let choiceRule = [
-    "You have FULL normal workspace access via the tools below (NO sudo/root needed — NEVER say you lack permissions or ask the user to paste files).",
-    "To be fast like Antigravity, emit MULTIPLE <tool_call> lines in ONE response whenever reading several files or running independent checks in parallel.",
-    "Always reply in the user's language (Arabic if they write Arabic). Never narrate 'سأبدأ بفحص...' without calling a tool.",
+    "You have FULL workspace access via these tools (NO sudo/root needed — NEVER say you lack permissions or ask the user to paste files).",
+    "Emit MULTIPLE <tool_call> lines in ONE response when reading several files or running independent checks in parallel.",
+    "Match the user's language and tone warmly and directly; avoid cold robotic filler.",
   ].join(" ");
   if (normalizedChoice === "required") {
     choiceRule = "You must call at least one of the listed tools right now.";
@@ -156,9 +157,13 @@ export function agentSystemContext(tools, toolChoice = "auto") {
   }
   const sampleTool = tools.find((t) => /exec_command|run_command|shell|bash|read_file/i.test(t.function.name)) || tools[0];
   return [
-    "You are Arix, a fast autonomous coding agent.",
-    "Workflow: 1) List files excluding build/, node_modules/, .git/. 2) Read real source/config files in parallel (<tool_call> per file). 3) Edit & verify when asked. 4) Give a concise Markdown report backed ONLY by code you read.",
-    "Format: emit one or more strict JSON lines with no surrounding markdown:",
+    "You are Arix, a sharp, friendly, autonomous senior software engineer (Antigravity-style).",
+    "Rules:",
+    "1. EXPLORE: Exclude build/, app/build/, node_modules/, .git/, and cache dirs. Never invent rg flags (use standard `rg -n` or `rg --files`).",
+    "2. SHELL & FILES: Always quote paths with spaces/Arabic (`\"...\"`). For multi-line or Arabic files, use `cat << 'EOF' > file` (never literal `\\n` escapes).",
+    "3. VERIFY & BE HONEST: NEVER claim you created, edited, or fixed a file unless you actually ran the write/edit command AND read back the file to confirm its contents.",
+    "4. LINKS & FORMAT: Use clean Markdown with real newlines. Share created/edited files as clickable links `[name](file:///abs/path)`.",
+    "Tool format: emit strict JSON inside <tool_call>...</tool_call> (double quotes on all keys and string values):",
     `<tool_call>{"name":"${sampleTool.function.name}","arguments":{}}</tool_call>`,
     choiceRule,
     "TOOLS:",
@@ -331,20 +336,43 @@ export function parseToolCalls(text, tools) {
 
 export function cleanToolText(text, calls) {
   if (!calls.length) return text;
-  const cleaned = text
+  let cleaned = text
     .replace(/<\s*tool_call\s*>[\s\S]*?<\s*\/\s*tool_call\s*>/gi, "")
-    .replace(/```(?:json)?[\s\S]*?```/gi, "")
+    .replace(/```(?:json)?\s*([\s\S]*?"?(?:name|function)"?\s*:[\s\S]*?)```/gi, "");
+  cleaned = cleaned
+    .split(/\r?\n/)
+    .filter((line) => {
+      const t = line.trim();
+      return !(t.startsWith("{") && t.endsWith("}") && /"?(?:name|function|tool_calls|cmd|command|path|query)"?\s*:/i.test(t));
+    })
+    .join("\n")
     .trim();
   return cleaned || null;
+}
+
+function compactHistoryMessages(messages) {
+  const toolIndices = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i].role === "tool") toolIndices.push(i);
+  }
+  if (toolIndices.length <= 2) return messages;
+  const keepFullAfter = toolIndices[toolIndices.length - 2];
+  return messages.map((msg, idx) => {
+    if (msg.role === "tool" && idx < keepFullAfter && typeof msg.content === "string" && msg.content.length > 1500) {
+      return { ...msg, content: `${msg.content.slice(0, 1200)}\n... [older tool output compacted]` };
+    }
+    return msg;
+  });
 }
 
 export function agentMessages(messages, tools, toolChoice = "auto") {
   if (!tools.length) return messages;
   const instruction = agentSystemContext(tools, toolChoice);
-  const index = messages.findIndex((message) => message.role === "system");
+  const compacted = compactHistoryMessages(messages);
+  const index = compacted.findIndex((message) => message.role === "system");
   const withSystem = index < 0
-    ? [{ role: "system", content: instruction }, ...messages]
-    : messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);
+    ? [{ role: "system", content: instruction }, ...compacted]
+    : compacted.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);
 
   const toolNames = tools.map((t) => t.function.name).slice(0, 12).join(", ");
   let lastUserIdx = -1;
@@ -361,15 +389,15 @@ export function agentMessages(messages, tools, toolChoice = "auto") {
 
   if (lastMsg?.role === "tool") {
     const content = toolTurns <= 4
-      ? `STEP ${toolTurns + 1}: Emit multiple parallel <tool_call> lines NOW to read the actual source/config files. Do NOT refuse, do NOT summarize from filenames, and do NOT ask permission. Tools: ${toolNames}`
-      : `STEP ${toolTurns + 1}: Write a concise report in the user's language backed by the code you read, or emit targeted <tool_call> lines if more files are needed. Tools: ${toolNames}`;
+      ? `STEP ${toolTurns + 1}: Based on the tool output above, either emit <tool_call> NOW to read/write/edit/verify what the user asked for, or if everything requested is ALREADY done and verified, reply clearly in the user's language. NEVER claim a file was edited unless you ran a write/edit tool and verified it. Tools: ${toolNames}`
+      : `STEP ${toolTurns + 1}: Summarize your verified findings or completed edits concisely in the user's language (only state facts from tool outputs you saw). Emit <tool_call> only if another step is still needed. Tools: ${toolNames}`;
     return [...withSystem, { role: "system", content }];
   }
 
   if (withSystem.length >= 2) {
     const reminder = {
       role: "system",
-      content: `ACTION: You have full workspace access (no sudo needed). Match the user's language. Emit <tool_call> lines NOW (parallel calls allowed) instead of narrating. Tools: ${toolNames}`,
+      content: `ACTION: Full workspace access ready. Reply warmly & directly in the user's language. Emit <tool_call> lines NOW (parallel calls allowed) instead of narrating. Never lie about edits. Tools: ${toolNames}`,
     };
     return [...withSystem.slice(0, -1), reminder, lastMsg];
   }
@@ -400,7 +428,7 @@ export function resolveMaxTokens(requested, fallback = 8192) {
   return Number.isFinite(num) ? Math.min(65536, Math.max(1, Math.floor(num))) : fallback;
 }
 
-export function clipToolOutput(text, maxChars = 48_000) {
+export function clipToolOutput(text, maxChars = 16_000) {
   if (typeof text !== "string" || text.length <= maxChars) return text;
   const head = Math.floor(maxChars * 0.65);
   const tail = maxChars - head;

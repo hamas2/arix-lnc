@@ -95,7 +95,7 @@ export async function verifyPassword(password, stored) {
 }
 
 function parseCookies(header = "") {
-  return Object.fromEntries(header.split(";").map((part) => {
+  return Object.fromEntries(String(header || "").split(";").map((part) => {
     const i = part.indexOf("=");
     return i < 0 ? ["", ""] : [part.slice(0, i).trim(), part.slice(i + 1).trim()];
   }).filter(([key]) => key));

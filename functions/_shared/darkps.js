@@ -108,6 +108,8 @@ export function streamDarkPs(response, formatText, formatDone, initial = "") {
 
 const TOOL_OPEN = "<tool_call>";
 const TOOL_CLOSE = "</tool_call>";
+const TOOL_OPEN_RE = /<\s*tool_call\s*>/i;
+const TOOL_CLOSE_RE = /<\s*\/\s*tool_call\s*>/i;
 const THINK_OPEN = "<think>";
 const THINK_CLOSE = "</think>";
 
@@ -185,10 +187,11 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
       }
 
       if (inToolTag) {
-        const closeIdx = pending.toLowerCase().indexOf(TOOL_CLOSE);
-        if (closeIdx < 0) return;
-        const block = pending.slice(0, closeIdx + TOOL_CLOSE.length);
-        pending = pending.slice(closeIdx + TOOL_CLOSE.length);
+        const closeMatch = TOOL_CLOSE_RE.exec(pending);
+        if (!closeMatch) return;
+        const closeEnd = closeMatch.index + closeMatch[0].length;
+        const block = pending.slice(0, closeEnd);
+        pending = pending.slice(closeEnd);
         inToolTag = false;
         const calls = parseToolCalls(block, tools);
         if (calls.length) {
@@ -217,7 +220,8 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
       }
 
       const lower = pending.toLowerCase();
-      const toolIdx = tools.length ? lower.indexOf(TOOL_OPEN) : -1;
+      const toolMatch = tools.length ? TOOL_OPEN_RE.exec(pending) : null;
+      const toolIdx = toolMatch ? toolMatch.index : -1;
       const thinkIdx = lower.indexOf(THINK_OPEN);
       let bareIdx = -1;
       if (tools.length) {

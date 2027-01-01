@@ -300,7 +300,7 @@ export function parseToolCalls(text, tools) {
   const names = declaredToolNames(tools);
   const calls = [];
   const patterns = [
-    /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi,
+    /<\s*tool_call\s*>\s*([\s\S]*?)\s*<\s*\/\s*tool_call\s*>/gi,
     /```(?:json)?\s*([\s\S]*?"?(?:name|function)"?\s*:[\s\S]*?)\s*```/gi,
   ];
   for (const pattern of patterns) {
@@ -332,7 +332,7 @@ export function parseToolCalls(text, tools) {
 export function cleanToolText(text, calls) {
   if (!calls.length) return text;
   const cleaned = text
-    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
+    .replace(/<\s*tool_call\s*>[\s\S]*?<\s*\/\s*tool_call\s*>/gi, "")
     .replace(/```(?:json)?[\s\S]*?```/gi, "")
     .trim();
   return cleaned || null;

@@ -216,6 +216,22 @@ export async function onRequestPost({ request, env }) {
           }
           return withCors(json({ id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output, output_text: "", usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }));
         }
+        if (body.stream === true) {
+          const finalItem = { id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] };
+          const finalResponse = { id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [finalItem] };
+          const events = [
+            responseEvent("response.created", { response: { ...finalResponse, status: "in_progress", output: [] } }),
+            responseEvent("response.output_item.added", { response_id: responseId, output_index: 0, item: { ...finalItem, status: "in_progress", content: [] } }),
+            responseEvent("response.content_part.added", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } }),
+            responseEvent("response.output_text.delta", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, delta: content }),
+            responseEvent("response.output_text.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, text: content }),
+            responseEvent("response.content_part.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: finalItem.content[0] }),
+            responseEvent("response.output_item.done", { response_id: responseId, output_index: 0, item: finalItem }),
+            responseEvent("response.completed", { response: finalResponse }),
+            "data: [DONE]\n\n",
+          ].join("");
+          return withCors(new Response(events, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform" } }));
+        }
         return withCors(json({ id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] }], output_text: content, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }));
       }
     } catch { /* Fall back to Ollama if the fast provider is unavailable. */ }

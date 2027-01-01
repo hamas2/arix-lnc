@@ -1,7 +1,8 @@
-/* Arix Gateway — client auth, key management, and SDK examples for arix.us.ci */
+/* Arix Gateway — GitHub OAuth session, 3-key limit, and SDK examples for arix.us.ci */
 (() => {
   const $ = (selector, root = document) => root.querySelector(selector);
   const DEFAULT_BASE_URL = `${window.location.origin}/v1`;
+  const MAX_KEYS = 3;
 
   const SDK_SNIPPETS = {
     python: {
@@ -108,19 +109,22 @@ claude`,
     }
   };
 
-  // Mobile menu toggle
+  // Mobile menu toggle + Escape support
   const menuToggle = $("#menu-toggle");
   const mobileNav = $("#mobile-nav");
+  const closeMenu = () => {
+    if (!menuToggle || !mobileNav) return;
+    menuToggle.setAttribute("aria-expanded", "false");
+    mobileNav.hidden = true;
+  };
   menuToggle?.addEventListener("click", () => {
     const expanded = menuToggle.getAttribute("aria-expanded") === "true";
     menuToggle.setAttribute("aria-expanded", String(!expanded));
     mobileNav.hidden = expanded;
   });
-  mobileNav?.querySelectorAll("a").forEach((link) => {
-    link.addEventListener("click", () => {
-      menuToggle?.setAttribute("aria-expanded", "false");
-      mobileNav.hidden = true;
-    });
+  mobileNav?.querySelectorAll("a").forEach((link) => link.addEventListener("click", closeMenu));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeMenu();
   });
 
   // SDK switcher tabs
@@ -141,39 +145,18 @@ claude`,
     });
   });
 
-  // Auth tabs (Register / Login)
-  const tabRegister = $("#tab-register");
-  const tabLogin = $("#tab-login");
-  const registerForm = $("#register-form");
-  const loginForm = $("#login-form");
-
-  const switchAuthTab = (mode) => {
-    setError("");
-    const isReg = mode === "register";
-    tabRegister?.classList.toggle("is-active", isReg);
-    tabLogin?.classList.toggle("is-active", !isReg);
-    tabRegister?.setAttribute("aria-selected", String(isReg));
-    tabLogin?.setAttribute("aria-selected", String(!isReg));
-    if (registerForm) registerForm.hidden = !isReg;
-    if (loginForm) loginForm.hidden = isReg;
-  };
-  tabRegister?.addEventListener("click", () => switchAuthTab("register"));
-  tabLogin?.addEventListener("click", () => switchAuthTab("login"));
-
-  // Toggle password visibility
-  document.querySelectorAll(".toggle-pwd").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const input = document.getElementById(btn.dataset.target);
-      if (!input) return;
-      input.type = input.type === "password" ? "text" : "password";
-      btn.setAttribute("aria-label", input.type === "password" ? "إظهار كلمة المرور" : "إخفاء كلمة المرور");
-    });
-  });
-
   const renderKeys = (keys) => {
     const list = $("#keys-list");
     const activeKeys = (keys || []).filter((k) => !k.revoked_at);
-    $("#keys-count").textContent = `${activeKeys.length} مفاتيح نشطة`;
+    $("#keys-count").textContent = `${activeKeys.length} / ${MAX_KEYS} مفاتيح نشطة`;
+
+    const createBtn = $("#create-key-open");
+    if (createBtn) {
+      const limitReached = activeKeys.length >= MAX_KEYS;
+      createBtn.disabled = limitReached;
+      createBtn.textContent = limitReached ? "الحد الأقصى (3)" : "+ مفتاح جديد";
+    }
+
     if (!keys.length) {
       list.innerHTML = '<p class="form-note">لا توجد مفاتيح بعد. أنشئ أول مفتاح الآن.</p>';
       return;
@@ -221,7 +204,7 @@ claude`,
     $("#auth-container").hidden = true;
     $("#keys-panel").hidden = false;
     $("#dashboard-title").textContent = "لوحة المفاتيح والربط";
-    $("#user-name-label").textContent = user?.name || "مستخدم Arix";
+    $("#user-name-label").textContent = user?.name || "مستخدم GitHub";
     $("#user-email-label").textContent = user?.email || "";
     $("#user-base-url").textContent = base_url || DEFAULT_BASE_URL;
     if (key?.key) {
@@ -243,53 +226,8 @@ claude`,
       if (me.authenticated && me.user) {
         await enterDashboard(me);
       }
-    } catch { /* stay on auth view */ }
+    } catch { /* stay on GitHub gate */ }
   })();
-
-  registerForm?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    setError("");
-    const btn = $("button[type=submit]", registerForm);
-    btn.disabled = true;
-    try {
-      const data = await api("/api/auth/register", {
-        method: "POST",
-        body: JSON.stringify({
-          name: $("#reg-name").value,
-          email: $("#reg-email").value,
-          password: $("#reg-password").value,
-        }),
-      });
-      await enterDashboard(data);
-      toast("تم إنشاء الحساب وتوليد مفتاحك!");
-    } catch (error) {
-      setError(error.message);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  loginForm?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    setError("");
-    const btn = $("button[type=submit]", loginForm);
-    btn.disabled = true;
-    try {
-      const data = await api("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({
-          email: $("#login-email").value,
-          password: $("#login-password").value,
-        }),
-      });
-      await enterDashboard(data);
-      toast("تم تسجيل الدخول");
-    } catch (error) {
-      setError(error.message);
-    } finally {
-      btn.disabled = false;
-    }
-  });
 
   $("#logout-button")?.addEventListener("click", async () => {
     try {
@@ -310,6 +248,7 @@ claude`,
 
   $("#create-key-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    setError("");
     const form = event.currentTarget;
     const btn = $("button[type=submit]", form);
     btn.disabled = true;

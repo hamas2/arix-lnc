@@ -22,7 +22,7 @@ export async function onRequestPost({ request, env }) {
   await ensureAuthSchema(env.DB);
   const activeCount = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM api_keys WHERE user_id = ? AND revoked_at IS NULL")
     .bind(user.id).first();
-  if ((activeCount?.cnt || 0) >= 10) return json({ error: "وصلت للحد الأقصى (10 مفاتيح نشطة لكل حساب)." }, 400);
+  if ((activeCount?.cnt || 0) >= 3) return json({ error: "وصلت للحد الأقصى (3 مفاتيح نشطة لكل حساب)." }, 400);
 
   const key = `arix_live_${randomToken(32)}`;
   const id = crypto.randomUUID();

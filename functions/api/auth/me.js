@@ -8,9 +8,16 @@ function parseCookies(header = "") {
   }).filter(([k]) => k));
 }
 
+const clean = (value) => (typeof value === "string" ? value.trim() : "");
+
 export async function onRequestGet({ request, env }) {
   const user = await getSessionUser(request, env);
-  const githubEnabled = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+  const githubEnabled = Boolean(
+    clean(env.GITHUB_CLIENT_ID)
+    && clean(env.GITHUB_CLIENT_SECRET)
+    && clean(env.SESSION_SECRET).length >= 32
+    && env.DB
+  );
   if (!user) return json({ authenticated: false, github_enabled: githubEnabled }, 200, { "cache-control": "no-store" });
 
   const url = new URL(request.url);

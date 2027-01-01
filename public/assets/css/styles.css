@@ -554,8 +554,18 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
   gap: 6px;
 }
 .gate-perks code { color: var(--gold); }
+.gate-error {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  background: var(--pure-black);
+  color: #fca5a5;
+  font-size: .82rem;
+  line-height: 1.7;
+}
 
-.auth-tabs, .keys-panel[hidden], .create-key-form[hidden], .new-key-box[hidden], .dashboard-failure[hidden] {
+.auth-tabs, .keys-panel[hidden], .create-key-form[hidden], .new-key-box[hidden], .dashboard-failure[hidden], .gate-error[hidden] {
   display: none;
 }
 .auth-form label, .create-key-form label {

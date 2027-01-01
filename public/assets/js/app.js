@@ -83,10 +83,28 @@ claude`,
   };
 
   const setError = (message) => {
+    const gateNode = $("#gate-error");
+    if (gateNode) {
+      gateNode.textContent = message;
+      gateNode.hidden = !message;
+    }
     const node = $("#dashboard-error");
-    if (!node) { toast(message); return; }
-    node.textContent = message;
-    node.hidden = !message;
+    if (node) {
+      node.textContent = message;
+      node.hidden = !message;
+    } else if (!gateNode) {
+      toast(message);
+    }
+  };
+
+  const AUTH_ERROR_MESSAGES = {
+    oauth_state: "انتهت صلاحية جلسة الدخول عبر GitHub. اضغط «المتابعة عبر GitHub» مرة أخرى.",
+    oauth_config: "تسجيل الدخول عبر GitHub غير مكتمل الإعداد على الخادم.",
+    oauth_credentials: "بيانات تطبيق GitHub OAuth غير صحيحة على الخادم.",
+    oauth_token: "تعذر إكمال التحقق مع GitHub. أعد المحاولة.",
+    oauth_user: "تعذر قراءة بيانات حساب GitHub. أعد المحاولة.",
+    db: "تعذر حفظ الحساب في قاعدة البيانات. حاول لاحقاً.",
+    oauth_failed: "تعذر إتمام تسجيل الدخول عبر GitHub. حاول مرة أخرى.",
   };
 
   const api = async (path, options = {}) => {
@@ -217,14 +235,18 @@ claude`,
   // Restore session on load & handle OAuth errors
   (async () => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("auth_error")) {
-      setError("تعذر إتمام تسجيل الدخول عبر GitHub. حاول مرة أخرى.");
+    const authError = params.get("auth_error");
+    if (authError) {
+      setError(AUTH_ERROR_MESSAGES[authError] || AUTH_ERROR_MESSAGES.oauth_failed);
       window.history.replaceState({}, "", `${window.location.pathname}#keys`);
     }
     try {
       const me = await api("/api/auth/me", { headers: {} });
       if (me.authenticated && me.user) {
+        setError("");
         await enterDashboard(me);
+      } else if (me.github_enabled === false) {
+        setError("تسجيل الدخول عبر GitHub غير مفعّل حالياً على الخادم.");
       }
     } catch { /* stay on GitHub gate */ }
   })();

@@ -38,6 +38,12 @@ export async function requestDarkPs(messages, env, extraFileUrls = []) {
   return response;
 }
 
+function normalizeEscapedNewlines(text) {
+  if (typeof text !== "string" || !text.includes("\\n")) return text;
+  if (text.includes("\n")) return text;
+  return text.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+}
+
 async function readSseText(response, onText) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -60,7 +66,7 @@ async function readSseText(response, onText) {
       } catch { /* Ignore malformed keep-alive events. */ }
     }
   }
-  return fullText;
+  return normalizeEscapedNewlines(fullText);
 }
 
 export const collectDarkPs = (response) => readSseText(response);
@@ -122,6 +128,7 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
   let inToolTag = false;
   let holdingLeadingJson = null;
   let emittedAnything = false;
+  let sawRealNewline = false;
 
   const enqueue = (controller, str) => {
     if (str) controller.enqueue(encoder.encode(str));
@@ -129,8 +136,10 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
 
   const flushText = (controller, text) => {
     if (!text) return;
+    if (text.includes("\n")) sawRealNewline = true;
+    const formatted = sawRealNewline ? text : text.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
     emittedAnything = true;
-    enqueue(controller, onText(text));
+    enqueue(controller, onText(formatted));
   };
 
   const handleChunkText = (controller, chunk) => {
@@ -173,7 +182,9 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
         continue;
       }
 
-      const holdLen = tools.length ? partialOpenTagLength(pending) : 0;
+      const holdTool = tools.length ? partialOpenTagLength(pending) : 0;
+      const holdEscape = (!sawRealNewline && pending.endsWith("\\")) ? 1 : 0;
+      const holdLen = Math.max(holdTool, holdEscape);
       const safeLen = pending.length - holdLen;
       if (safeLen > 0) {
         flushText(controller, pending.slice(0, safeLen));

@@ -123,19 +123,25 @@ export function normalizeToolChoice(toolChoice) {
 function compactToolsForPrompt(tools) {
   const priority = /exec|shell|bash|run|read|write|edit|patch|search|grep|glob|find|list|dir|tree|browser|web|fetch|url/i;
   const sorted = [...tools].sort((a, b) => Number(priority.test(b.function.name)) - Number(priority.test(a.function.name)));
-  return sorted.slice(0, 24).map((tool) => {
+  return sorted.slice(0, 40).map((tool) => {
     const props = tool.function.parameters?.properties || {};
     const compactProps = {};
     for (const [k, v] of Object.entries(props)) {
-      compactProps[k] = { type: v?.type || "string" };
+      compactProps[k] = {
+        ...(v?.type ? { type: v.type } : {}),
+        ...(v?.description ? { description: String(v.description).replace(/\s+/g, " ").slice(0, 240) } : {}),
+        ...(Array.isArray(v?.enum) ? { enum: v.enum.slice(0, 20) } : {}),
+        ...(v?.items?.type ? { items: { type: v.items.type } } : {}),
+      };
     }
     return {
       name: tool.function.name,
-      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 100),
+      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 500),
       parameters: {
         type: "object",
         properties: compactProps,
         ...(Array.isArray(tool.function.parameters?.required) ? { required: tool.function.parameters.required } : {}),
+        ...(tool.function.parameters?.additionalProperties !== undefined ? { additionalProperties: tool.function.parameters.additionalProperties } : {}),
       },
     };
   });

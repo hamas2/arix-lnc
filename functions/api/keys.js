@@ -1,5 +1,5 @@
-import { ensureAuthSchema, getSessionUser, isSameOriginMutation, randomToken, sha256 } from "../../_shared/auth.js";
-import { errorResponse, json, readJson } from "../../_shared/http.js";
+import { ensureAuthSchema, getSessionUser, isSameOriginMutation, randomToken, sha256 } from "../_shared/auth.js";
+import { errorResponse, json, readJson } from "../_shared/http.js";
 
 export async function onRequestGet({ request, env }) {
   const user = await getSessionUser(request, env);

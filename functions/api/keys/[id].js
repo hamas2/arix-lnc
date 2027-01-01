@@ -1,5 +1,5 @@
-import { ensureAuthSchema, getSessionUser, isSameOriginMutation } from "../../../_shared/auth.js";
-import { json } from "../../../_shared/http.js";
+import { ensureAuthSchema, getSessionUser, isSameOriginMutation } from "../../_shared/auth.js";
+import { json } from "../../_shared/http.js";
 
 export async function onRequestDelete({ request, env, params }) {
   if (!isSameOriginMutation(request)) return json({ error: "تحقق المصدر فشل." }, 403);

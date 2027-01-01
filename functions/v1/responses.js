@@ -36,6 +36,84 @@ function toMessages(body) {
   return messages;
 }
 
+function responseEvent(type, data) {
+  return `data: ${JSON.stringify({ type, ...data })}\n\n`;
+}
+
+function streamResponse(upstream, model) {
+  const reader = upstream.body.pipeThrough(new TextDecoderStream()).getReader();
+  const encoder = new TextEncoder();
+  const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
+  const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
+  const created = Math.floor(Date.now() / 1000);
+  let buffer = "";
+  let fullText = "";
+  let promptTokens = 0;
+  let outputTokens = 0;
+  let started = false;
+  const response = { id: responseId, object: "response", created_at: created, status: "in_progress", model, output: [] };
+  const item = { id: messageId, type: "message", status: "in_progress", role: "assistant", content: [] };
+  const startEvents = [
+    responseEvent("response.created", { response }),
+    responseEvent("response.output_item.added", { response_id: responseId, output_index: 0, item }),
+    responseEvent("response.content_part.added", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } }),
+  ].join("");
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(encoder.encode(startEvents)); },
+    async pull(controller) {
+      try {
+        while (true) {
+          const newline = buffer.indexOf("\n");
+          if (newline >= 0) {
+            const line = buffer.slice(0, newline).trim();
+            buffer = buffer.slice(newline + 1);
+            if (!line) continue;
+            const chunk = JSON.parse(line);
+            const text = chunk.message?.content;
+            if (typeof text === "string" && text) {
+              started = true;
+              fullText += text;
+              promptTokens = chunk.prompt_eval_count || promptTokens;
+              outputTokens = chunk.eval_count || outputTokens;
+              controller.enqueue(encoder.encode(responseEvent("response.output_text.delta", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, delta: text } )));
+            }
+            if (chunk.done) {
+              promptTokens = chunk.prompt_eval_count || promptTokens;
+              outputTokens = chunk.eval_count || outputTokens;
+              const finalItem = { ...item, status: "completed", content: [{ type: "output_text", text: fullText, annotations: [] }] };
+              const finalResponse = { ...response, status: "completed", output: [finalItem], usage: { input_tokens: promptTokens, output_tokens: outputTokens, total_tokens: promptTokens + outputTokens } };
+              const events = [
+                responseEvent("response.output_text.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, text: fullText }),
+                responseEvent("response.content_part.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text: fullText, annotations: [] } }),
+                responseEvent("response.output_item.done", { response_id: responseId, output_index: 0, item: finalItem }),
+                responseEvent("response.completed", { response: finalResponse }),
+                "data: [DONE]\n\n",
+              ].join("");
+              controller.enqueue(encoder.encode(events));
+              controller.close();
+            }
+            return;
+          }
+          const { value, done } = await reader.read();
+          if (done) {
+            if (!started && fullText === "") controller.enqueue(encoder.encode(responseEvent("error", { error: { message: "The upstream model returned no text." } })));
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+            return;
+          }
+          buffer += value;
+        }
+      } catch {
+        controller.enqueue(encoder.encode(responseEvent("error", { error: { message: "The upstream model stream ended unexpectedly." } })));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      }
+    },
+    async cancel() { await reader.cancel(); },
+  });
+  return withCors(new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } }));
+}
+
 export async function onRequestOptions() { return new Response(null, { status: 204, headers: corsHeaders }); }
 
 export async function onRequestPost({ request, env }) {
@@ -46,7 +124,6 @@ export async function onRequestPost({ request, env }) {
   }
   const selected = MODELS.find((model) => model.id === body.model);
   if (!selected) return withCors(apiError("Unknown model. Use GET /v1/models to list available models.", 400, "model_not_found"));
-  if (body.stream === true) return withCors(apiError("Streaming is currently available through /v1/chat/completions.", 400, "stream_not_supported"));
   const messages = toMessages(body);
   if (!messages.length || messages.some((message) => message.content.length > 40_000)) {
     return withCors(apiError("input must contain readable text.", 400, "invalid_request_error"));
@@ -61,13 +138,14 @@ export async function onRequestPost({ request, env }) {
     upstream = await fetch(`${UPSTREAMS[selected.host]}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: selected.source, messages, stream: false, options: { num_predict: numPredict, temperature } }),
+      body: JSON.stringify({ model: selected.source, messages, stream: body.stream === true, options: { num_predict: numPredict, temperature } }),
       signal: AbortSignal.timeout(120_000),
     });
   } catch {
     return withCors(apiError("The selected upstream model is unavailable right now.", 502, "upstream_unavailable"));
   }
   if (!upstream.ok) return withCors(apiError("The upstream model rejected the request or is unavailable.", 502, "upstream_error"));
+  if (body.stream === true) return streamResponse(upstream, selected.id);
   let result;
   try { result = await upstream.json(); } catch { return withCors(apiError("The upstream model returned an invalid response.", 502, "upstream_error")); }
   const content = result.message?.content;

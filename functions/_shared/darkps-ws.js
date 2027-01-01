@@ -63,14 +63,14 @@ export async function requestDarkPsWs(messages, model, imageUrls = [], env = {})
   }
   const packed = meta(prompt, model, "Learn the language from his message", images);
   const requestId = crypto.randomUUID();
-  const response = await fetch(env.DARKPS_WS_URL || WS_URL, { headers: { Upgrade: "websocket", "T-Request-ID": requestId, "T-name-Name": "sex", "T-App-ID": APP_ID, "T-Client-ID": crypto.randomUUID(), "T-Client-Region": "No information is currently available.", "T-Client-Language": "Learn the language from his message", "T-Client-Version": CLIENT_VERSION, "O-ENV-NAME": "Ps Agent", "T-Time-Zone": "No information is currently available.", "T-OS-Language": "Learn the language from his message", "Content-Type": "application/grpc+proto", "T-Product-Brand": "DarkPs" } });
+  const response = await fetch(env.DARKPS_WS_URL || WS_URL, { headers: { Upgrade: "websocket", "T-Request-ID": requestId, "T-name-Name": "sex", "T-App-ID": APP_ID, "T-Client-ID": crypto.randomUUID(), "T-Client-Region": "No information is currently available.", "T-Client-Language": "Learn the language from his message", "T-Client-Version": CLIENT_VERSION, "O-ENV-NAME": "Ps Agent", "T-Time-Zone": "No information is currently available.", "T-OS-Language": "Learn the language from his message", "Content-Type": "application/grpc+proto", "T-Product-Brand": "DarkPs" }, signal: AbortSignal.timeout(12_000) });
   const ws = response.webSocket;
   if (!ws) throw new Error("darkps_ws_handshake_failed");
   ws.accept();
   ws.send(packed.wire);
   return await new Promise((resolve, reject) => {
     let output = "";
-    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("darkps_ws_timeout")); }, 24_000);
+    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("darkps_ws_timeout")); }, 12_000);
     ws.addEventListener("message", (event) => { try { const bytes = event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : new Uint8Array(event.data); const textPart = extractText(bytes); if (textPart) output += textPart; if (containsMarker(bytes, new TextEncoder().encode("DMDialogueStatus")) && output) { clearTimeout(timer); try { ws.close(); } catch {} resolve(output); } } catch {} });
     ws.addEventListener("close", () => { clearTimeout(timer); if (output) resolve(output); else reject(new Error("darkps_ws_closed")); });
     ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("darkps_ws_error")); });

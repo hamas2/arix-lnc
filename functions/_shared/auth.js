@@ -22,6 +22,13 @@ export async function ensureAuthSchema(db) {
         /* Column user_id already exists. */
       }
       await db.prepare("CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id, revoked_at)").run();
+      await db.prepare(`CREATE TABLE IF NOT EXISTS login_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at TEXT,
+        new_key TEXT
+      )`).run();
     })().catch((err) => {
       schemaReadyPromise = null;
       throw err;

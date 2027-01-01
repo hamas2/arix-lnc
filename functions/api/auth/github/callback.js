@@ -150,8 +150,23 @@ export async function onRequestGet({ request, env }) {
     }
     logAuthEvent(env, "db_ok", userCreated ? "new_user" : "existing_user");
 
+    // One-time same-origin login token delivered in the URL fragment.
+    // The page exchanges it via POST /api/auth/session, which sets the cookie from a same-origin
+    // response (reliable even when a browser drops cookies set on the cross-site GitHub redirect).
+    let loginToken = "";
+    try {
+      await ensureAuthSchema(env.DB);
+      loginToken = randomToken(32);
+      await env.DB.prepare(
+        "INSERT INTO login_tokens (token_hash, user_id, expires_at, used_at, new_key) VALUES (?, ?, ?, NULL, ?)"
+      ).bind(await sha256(loginToken), user.id, Math.floor(Date.now() / 1000) + 180, newRawKey || null).run();
+    } catch (tokenError) {
+      loginToken = "";
+      logAuthEvent(env, "token_store_error", String(tokenError?.message || tokenError));
+    }
+
     const headers = new Headers({
-      location: "/?auth=ok#keys",
+      location: loginToken ? `/#auth=${loginToken}` : "/?auth=ok#keys",
       "cache-control": "no-store",
     });
     headers.append("set-cookie", await createUserSessionCookie(user.id, env, request));
@@ -160,7 +175,7 @@ export async function onRequestGet({ request, env }) {
     if (newRawKey) {
       headers.append("set-cookie", `arix_new_key=${encodeURIComponent(newRawKey)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=120${secure}`);
     }
-    await logAuthEvent(env, "success", userCreated ? "new_user" : "existing_user");
+    await logAuthEvent(env, "success", `${userCreated ? "new_user" : "existing_user"} token=${loginToken ? "yes" : "no"}`);
     return new Response(null, { status: 302, headers });
   } catch (error) {
     logAuthEvent(env, "exception", String(error?.message || error));

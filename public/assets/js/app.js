@@ -250,6 +250,23 @@ claude`,
       setError(AUTH_ERROR_MESSAGES[authError] || AUTH_ERROR_MESSAGES.oauth_failed);
       window.history.replaceState({}, "", `${window.location.pathname}#keys`);
     }
+    // One-time login token from the GitHub callback (#auth=...): exchange it same-origin for a session cookie.
+    const tokenMatch = /^#auth=([A-Za-z0-9_-]+)$/.exec(window.location.hash || "");
+    if (tokenMatch) {
+      const loginToken = tokenMatch[1];
+      window.history.replaceState({}, "", `${window.location.pathname}#keys`);
+      try {
+        const data = await api("/api/auth/session", { method: "POST", body: JSON.stringify({ token: loginToken }) });
+        if (data.authenticated && data.user) {
+          setError("");
+          await enterDashboard(data);
+          document.getElementById("keys")?.scrollIntoView();
+          return;
+        }
+      } catch (error) {
+        setError(error?.message || "تعذر إكمال تسجيل الدخول عبر GitHub.");
+      }
+    }
     try {
       const me = await api("/api/auth/me", { headers: {} });
       if (me.authenticated && me.user) {

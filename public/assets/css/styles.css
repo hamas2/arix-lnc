@@ -1022,3 +1022,69 @@ body {
   .dashboard-card, .security-note, .code-window { border-radius: 24px 24px 48px 24px; }
   .user-banner { border-radius: 22px 22px 38px 22px; }
 }
+
+/* Final balance pass: editorial geometry over decorative shapes. */
+:root {
+  --radius: 16px;
+  --radius-sm: 10px;
+  --radius-lg: 24px;
+  --display: "Manrope", "IBM Plex Sans Arabic", sans-serif;
+  --body: "IBM Plex Sans Arabic", "Manrope", sans-serif;
+}
+
+.nav-wrap {
+  margin-block: 0;
+  min-height: 68px;
+  padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.brand-mark { border-radius: 10px; }
+.nav-action, .menu-toggle { border-radius: 10px; }
+.main-nav a::after { inset-inline: 0; }
+
+.hero { min-height: min(690px, calc(100dvh - 68px)); }
+.hero::after { width: 28%; opacity: .7; }
+.gateway-card,
+.gateway-card:hover {
+  border-radius: 18px;
+  transform: none;
+}
+.gateway-card:hover { box-shadow: var(--shadow-lift); }
+.endpoint-line, .endpoint-box, .new-key-value { border-radius: 10px; }
+.endpoint-chips span, .cap-row span { border-radius: 7px; }
+.gateway-symbol, .model-sigil, .table-sigil, .proof-icon { border-radius: 8px; }
+
+.ticker { margin-block: 0; transform: skewY(-.65deg); }
+.ticker-track { transform: skewY(.65deg); }
+
+.model-card,
+.model-card:nth-child(even),
+.model-card:first-child {
+  min-height: 0;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.model-card:first-child { background: var(--surface); }
+.model-card::before { inset-inline: 20px; }
+
+.connect-section { margin-block: 0; }
+.connect-section::before { clip-path: polygon(0 3%, 100% 0, 100% 97%, 0 100%); }
+.code-window { border-radius: 16px; }
+.sdk-tab { border-radius: 8px; }
+
+.security-note, .dashboard-card, .gate-perks {
+  border-radius: 16px;
+}
+.dashboard-card { background: var(--surface); }
+.github-cta, .button { border-radius: 10px; }
+.user-banner, .badge-verified, .logout-button, .revoke-button { border-radius: 9px; }
+.toast { border-radius: 10px; }
+
+@media (max-width: 520px) {
+  .nav-wrap { margin-inline: var(--gutter); min-height: 62px; }
+  .model-card, .model-card:nth-child(even), .model-card:first-child,
+  .dashboard-card, .security-note, .code-window, .user-banner { border-radius: 14px; }
+}

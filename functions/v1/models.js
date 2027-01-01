@@ -11,14 +11,20 @@ export async function onRequestGet({ request, env }) {
   const created = Math.floor(Date.now() / 1000);
   return withCors(json({
     object: "list",
-    data: MODELS.map(({ id, label }) => ({
+    data: MODELS.map(({ id, label, supportsThinking, supportsVision, contextLength, maxOutputTokens }) => ({
       id,
       object: "model",
       created,
       owned_by: "arix",
       display_name: label,
-      context_length: 128000,
-      max_output_tokens: 16384,
+      context_length: contextLength || 200000,
+      max_output_tokens: maxOutputTokens || 65536,
+      capabilities: {
+        tools: true,
+        streaming: true,
+        thinking: Boolean(supportsThinking),
+        vision: Boolean(supportsVision),
+      },
     })),
   }));
 }

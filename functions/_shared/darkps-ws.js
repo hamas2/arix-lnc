@@ -61,6 +61,49 @@ function decode(bytes) { const text = first(bytes, 3, 2); if (text) return new T
 function extractText(bytes) { const directive = first(bytes, 1, 2); if (!directive) return ""; const payload = first(directive, 4, 2); if (!payload) return ""; const root = decode(payload); const parts = root?.dm?.multimodalEvent?.parts || []; return parts.map((part) => part?.text?.text || "").join(""); }
 function containsMarker(bytes, marker) { outer: for (let i = 0; i <= bytes.length - marker.length; i++) { for (let j = 0; j < marker.length; j++) if (bytes[i + j] !== marker[j]) continue outer; return true; } return false; }
 
+function decodeDataUrl(url, index) {
+  const match = /^data:([^;,]+)?(;base64)?,([\s\S]+)$/i.exec(url);
+  if (!match) return null;
+  const mime = match[1] || "image/png";
+  const isBase64 = Boolean(match[2]);
+  try {
+    let bytes;
+    if (isBase64) {
+      const bin = atob(match[3].replace(/\s+/g, ""));
+      if (bin.length > 5_000_000) return null;
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } else {
+      bytes = new TextEncoder().encode(decodeURIComponent(match[3]));
+    }
+    const ext = (mime.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png";
+    return { bytes, mime, name: `image-${index}.${ext}` };
+  } catch {
+    return null;
+  }
+}
+
+async function loadImage(url, index) {
+  if (typeof url !== "string") return null;
+  if (/^data:image\//i.test(url)) return decodeDataUrl(url, index);
+  if (!/^https?:\/\//i.test(url)) return null;
+  try {
+    const image = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    if (!image.ok) return null;
+    const contentLength = Number(image.headers.get("content-length") || 0);
+    if (contentLength > 5_000_000) return null;
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    if (bytes.length > 5_000_000) return null;
+    return {
+      bytes,
+      mime: image.headers.get("content-type")?.split(";")[0] || "application/octet-stream",
+      name: `image-${index}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function connectDarkPsWs(messages, model, imageUrls = [], env = {}) {
   if (env.DARKPS_WS_ENABLED === "false") throw new Error("darkps_ws_disabled");
   const resolvedModel = resolveWsModel(model);
@@ -73,15 +116,8 @@ async function connectDarkPsWs(messages, model, imageUrls = [], env = {}) {
   const prompt = system ? `${system}\n\n${text}` : text;
   const images = [];
   for (const url of imageUrls.slice(0, 3)) {
-    try {
-      const image = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-      if (!image.ok) continue;
-      const contentLength = Number(image.headers.get("content-length") || 0);
-      if (contentLength > 5_000_000) continue;
-      const bytes = new Uint8Array(await image.arrayBuffer());
-      if (bytes.length > 5_000_000) continue;
-      images.push({ bytes, mime: image.headers.get("content-type")?.split(";")[0] || "application/octet-stream", name: `image-${images.length + 1}` });
-    } catch { /* Ignore an unavailable image and continue with text. */ }
+    const loaded = await loadImage(url, images.length + 1);
+    if (loaded) images.push(loaded);
   }
   const packed = meta(prompt, resolvedModel, "Learn the language from his message", images);
   const requestId = crypto.randomUUID();
@@ -179,7 +215,7 @@ export async function requestDarkPsWsStream(messages, model, imageUrls = [], env
     };
 
     const firstTimer = setTimeout(() => failBeforeStart("darkps_ws_first_token_timeout"), 8_000);
-    const totalTimer = setTimeout(closeAll, 24_000);
+    const totalTimer = setTimeout(closeAll, 60_000);
 
     const startStream = (firstText) => {
       started = true;

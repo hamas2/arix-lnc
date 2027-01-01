@@ -62,8 +62,10 @@ function toMessages(body) {
 function inputImageUrls(input) {
   if (!Array.isArray(input)) return [];
   return input.flatMap((item) => Array.isArray(item?.content)
-    ? item.content.map((part) => part?.image_url?.url || part?.image_url).filter((url) => typeof url === "string" && /^https?:\/\//i.test(url))
-    : []);
+    ? item.content
+      .map((part) => part?.image_url?.url || part?.image_url || (part?.type === "input_image" ? part.url : null))
+      .filter((url) => typeof url === "string" && (/^https?:\/\//i.test(url) || /^data:image\//i.test(url)))
+    : []).slice(0, 3);
 }
 
 function responseEvent(type, data) {
@@ -244,11 +246,11 @@ export async function onRequestPost({ request, env }) {
 
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const messages = withSystemContext(toMessages(body), env, tools.length > 0);
-  if (!messages.length || messages.some((message) => message.content.length > 400_000)) {
+  if (!messages.length || messages.some((message) => message.content.length > 800_000)) {
     return withCors(apiError("input must contain readable text.", 400, "invalid_request_error"));
   }
 
-  const numPredict = resolveMaxTokens(body.max_output_tokens, 4096);
+  const numPredict = resolveMaxTokens(body.max_output_tokens, 8192);
   const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
     return withCors(apiError("temperature must be between 0 and 2.", 400, "invalid_request_error"));
@@ -297,6 +299,13 @@ export async function onRequestPost({ request, env }) {
           parseToolCalls,
           onStart: () => responseEvent("response.created", {
             response: { id: responseId, object: "response", created_at: responseCreated, status: "in_progress", model: selected.id, output: [] },
+          }),
+          onThinking: (delta) => responseEvent("response.reasoning_summary_text.delta", {
+            response_id: responseId,
+            item_id: `rs_${responseId.slice(5)}`,
+            output_index: outputIndex,
+            summary_index: 0,
+            delta,
           }),
           onText: (delta) => {
             let out = "";

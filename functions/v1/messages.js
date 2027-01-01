@@ -203,7 +203,25 @@ function streamOllamaAnthropic(upstream, model, messageId) {
 
 export async function onRequestOptions() { return new Response(null, { status: 204, headers: corsHeaders }); }
 
-export async function onRequestPost({ request, env }) {
+function anthropicImageUrls(messages) {
+  if (!Array.isArray(messages)) return [];
+  const urls = [];
+  for (const item of messages) {
+    if (!Array.isArray(item?.content)) continue;
+    for (const part of item.content) {
+      if (part?.type !== "image" || !part.source) continue;
+      if (part.source.type === "url" && typeof part.source.url === "string" && /^https?:\/\//i.test(part.source.url)) {
+        urls.push(part.source.url);
+      } else if (part.source.type === "base64" && typeof part.source.data === "string") {
+        urls.push(`data:${part.source.media_type || "image/png"};base64,${part.source.data}`);
+      }
+      if (urls.length >= 3) return urls;
+    }
+  }
+  return urls;
+}
+
+  export async function onRequestPost({ request, env }) {
   if (!await authorizedApiKey(request, env)) return anthropicError("A valid API key is required.", 401, "authentication_error");
   let body;
   try { body = await readJson(request); } catch (error) {
@@ -214,33 +232,40 @@ export async function onRequestPost({ request, env }) {
 
   const tools = body.tool_choice?.type === "none" ? [] : normalizeTools(body.tools);
   const messages = withSystemContext(toInternalMessages(body), env, tools.length > 0);
-  if (!messages.length || messages.some((message) => message.content.length > 400_000)) {
+  if (!messages.length || messages.some((message) => message.content.length > 800_000)) {
     return anthropicError("messages must contain readable text.", 400);
   }
 
-  const numPredict = resolveMaxTokens(body.max_tokens, 4096);
+  const numPredict = resolveMaxTokens(body.max_tokens, 8192);
   const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return anthropicError("temperature must be between 0 and 2.", 400);
 
   const agentMessagesWithTools = agentMessages(messages, tools, body.tool_choice);
   const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
+  const imageUrls = anthropicImageUrls(body.messages);
 
   if (env.DARKPS_ENABLED !== "false") {
     try {
       let darkResponse;
       if (selected.darkPsModel && env.DARKPS_WS_ENABLED !== "false") {
         try {
-          darkResponse = await requestDarkPsWsStream(agentMessagesWithTools, selected.darkPsModel, [], env);
+          darkResponse = await requestDarkPsWsStream(agentMessagesWithTools, selected.darkPsModel, imageUrls, env);
         } catch { /* Fall back to HTTP DarkPs */ }
       }
-      if (!darkResponse) darkResponse = await requestDarkPs(agentMessagesWithTools, env);
+      if (!darkResponse) darkResponse = await requestDarkPs(agentMessagesWithTools, env, imageUrls);
       if (body.stream === true) {
         let blockIndex = 0;
         let textOpen = false;
+        let thinkOpen = false;
         let hasTools = false;
         const closeTextBlock = () => {
           if (!textOpen) return "";
           textOpen = false;
+          return anthropicEvent("content_block_stop", { type: "content_block_stop", index: blockIndex++ });
+        };
+        const closeThinkBlock = () => {
+          if (!thinkOpen) return "";
+          thinkOpen = false;
           return anthropicEvent("content_block_stop", { type: "content_block_stop", index: blockIndex++ });
         };
         const stream = streamDarkPsSmart(darkResponse, {
@@ -250,8 +275,17 @@ export async function onRequestPost({ request, env }) {
             type: "message_start",
             message: { id: messageId, type: "message", role: "assistant", model: selected.id, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } },
           }),
+          onThinking: (thinking) => {
+            let out = closeTextBlock();
+            if (!thinkOpen) {
+              thinkOpen = true;
+              out += anthropicEvent("content_block_start", { type: "content_block_start", index: blockIndex, content_block: { type: "thinking", thinking: "" } });
+            }
+            out += anthropicEvent("content_block_delta", { type: "content_block_delta", index: blockIndex, delta: { type: "thinking_delta", thinking } });
+            return out;
+          },
           onText: (text) => {
-            let out = "";
+            let out = closeThinkBlock();
             if (!textOpen) {
               textOpen = true;
               out += anthropicEvent("content_block_start", { type: "content_block_start", index: blockIndex, content_block: { type: "text", text: "" } });
@@ -261,7 +295,7 @@ export async function onRequestPost({ request, env }) {
           },
           onToolCalls: (calls) => {
             hasTools = true;
-            let out = closeTextBlock();
+            let out = closeThinkBlock() + closeTextBlock();
             for (const call of calls) {
               const idx = blockIndex++;
               out += anthropicEvent("content_block_start", {
@@ -279,6 +313,7 @@ export async function onRequestPost({ request, env }) {
             return out;
           },
           onDone: () => [
+            closeThinkBlock(),
             closeTextBlock(),
             anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: hasTools ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } }),
             anthropicEvent("message_stop", { type: "message_stop" }),

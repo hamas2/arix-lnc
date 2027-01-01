@@ -41,7 +41,7 @@ export const withCors = (response) => {
   return new Response(response.body, { status: response.status, headers });
 };
 
-export async function readJson(request, maxBytes = 4_000_000) {
+export async function readJson(request, maxBytes = 10_000_000) {
   const length = Number(request.headers.get("content-length") || 0);
   if (length > maxBytes) throw new Error("body_too_large");
   const text = await request.text();

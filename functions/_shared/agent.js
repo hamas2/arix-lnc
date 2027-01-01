@@ -385,12 +385,12 @@ export function thinkingLevel(body, selected) {
   return body.think === true ? "high" : undefined;
 }
 
-export function resolveMaxTokens(requested, fallback = 4096) {
+export function resolveMaxTokens(requested, fallback = 8192) {
   const num = Number(requested ?? fallback);
-  return Number.isFinite(num) ? Math.min(16384, Math.max(1, Math.floor(num))) : fallback;
+  return Number.isFinite(num) ? Math.min(65536, Math.max(1, Math.floor(num))) : fallback;
 }
 
-export function clipToolOutput(text, maxChars = 24_000) {
+export function clipToolOutput(text, maxChars = 48_000) {
   if (typeof text !== "string" || text.length <= maxChars) return text;
   const head = Math.floor(maxChars * 0.65);
   const tail = maxChars - head;

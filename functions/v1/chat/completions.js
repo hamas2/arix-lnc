@@ -15,13 +15,13 @@ import {
 import { requestDarkPsWsStream } from "../../_shared/darkps-ws.js";
 
 function validMessages(messages) {
-  return Array.isArray(messages) && messages.length > 0 && messages.length <= 200 && messages.every((item) => {
+  return Array.isArray(messages) && messages.length > 0 && messages.length <= 400 && messages.every((item) => {
     if (!item || !["system", "developer", "user", "assistant", "tool"].includes(item.role)) return false;
     if ((item.content === null || item.content === undefined) && item.role === "assistant" && Array.isArray(item.tool_calls)) {
-      return item.tool_calls.length <= 32;
+      return item.tool_calls.length <= 64;
     }
-    if (typeof item.content === "string") return item.content.length <= 400_000;
-    if (!Array.isArray(item.content) || item.content.length > 32) return false;
+    if (typeof item.content === "string") return item.content.length <= 800_000;
+    if (!Array.isArray(item.content) || item.content.length > 64) return false;
     return item.content.every((part) => part && typeof part === "object" && (
       typeof part.text === "string" || ["image_url", "input_image", "text", "input_text", "output_text"].includes(part.type)
     ));
@@ -226,12 +226,12 @@ export async function onRequestPost({ request, env }) {
       "invalid_request_error",
     );
   }
-  if (!validMessages(body.messages)) return openAIError("messages must contain 1–200 supported messages.", 400, "invalid_request_error");
+  if (!validMessages(body.messages)) return openAIError("messages must contain 1–400 supported messages.", 400, "invalid_request_error");
   const selected = MODELS.find((model) => model.id === body.model);
   if (!selected) return openAIError("Unknown model. Use GET /v1/models to list available models.", 400, "model_not_found");
   if (body.stream !== undefined && typeof body.stream !== "boolean") return openAIError("stream must be a boolean.", 400, "invalid_request_error");
 
-  const numPredict = resolveMaxTokens(body.max_tokens ?? body.max_completion_tokens, 4096);
+  const numPredict = resolveMaxTokens(body.max_tokens ?? body.max_completion_tokens, 8192);
   const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return openAIError("temperature must be between 0 and 2.", 400, "invalid_request_error");
 
@@ -245,8 +245,10 @@ export async function onRequestPost({ request, env }) {
   const chatId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
   const imageUrls = body.messages.flatMap((message) => Array.isArray(message.content)
-    ? message.content.map((part) => part?.image_url?.url || part?.image_url).filter((url) => typeof url === "string" && /^https?:\/\//i.test(url)).slice(0, 3)
-    : []);
+    ? message.content
+      .map((part) => part?.image_url?.url || part?.image_url)
+      .filter((url) => typeof url === "string" && (/^https?:\/\//i.test(url) || /^data:image\//i.test(url)))
+    : []).slice(0, 3);
 
   if (env.DARKPS_ENABLED !== "false") {
     try {
@@ -264,6 +266,11 @@ export async function onRequestPost({ request, env }) {
         const stream = streamDarkPsSmart(darkResponse, {
           tools,
           parseToolCalls,
+          onThinking: (text) => {
+            const delta = sentRole ? { reasoning_content: text } : { role: "assistant", reasoning_content: text };
+            sentRole = true;
+            return `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
+          },
           onText: (text) => {
             const delta = sentRole ? { content: text } : { role: "assistant", content: text };
             sentRole = true;

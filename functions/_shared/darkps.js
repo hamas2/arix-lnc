@@ -108,25 +108,28 @@ export function streamDarkPs(response, formatText, formatDone, initial = "") {
 
 const TOOL_OPEN = "<tool_call>";
 const TOOL_CLOSE = "</tool_call>";
+const THINK_OPEN = "<think>";
+const THINK_CLOSE = "</think>";
 
-function partialOpenTagLength(text) {
+function partialTagLength(text, tag) {
   const lower = text.toLowerCase();
-  for (let len = Math.min(TOOL_OPEN.length - 1, lower.length); len >= 1; len--) {
-    if (TOOL_OPEN.startsWith(lower.slice(-len))) return len;
+  for (let len = Math.min(tag.length - 1, lower.length); len >= 1; len--) {
+    if (tag.startsWith(lower.slice(-len))) return len;
   }
   return 0;
 }
 
 /**
  * Streams DarkPs SSE chunks in real time while holding back only <tool_call>...</tool_call>
- * blocks (or a leading raw JSON tool block) so normal text streams immediately.
+ * blocks (or a leading raw JSON tool block) and routing <think>...</think> blocks to onThinking.
  */
-export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStart, onText, onToolCalls, onDone }) {
+export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStart, onText, onThinking, onToolCalls, onDone }) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   const encoder = new TextEncoder();
   let sseBuffer = "";
   let pending = "";
   let inToolTag = false;
+  let inThinkTag = false;
   let holdingLeadingJson = null;
   let emittedAnything = false;
   let sawRealNewline = false;
@@ -135,12 +138,23 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
     if (str) controller.enqueue(encoder.encode(str));
   };
 
+  const formatProse = (text) => {
+    if (text.includes("\n")) sawRealNewline = true;
+    return sawRealNewline ? text : text.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+  };
+
   const flushText = (controller, text) => {
     if (!text) return;
-    if (text.includes("\n")) sawRealNewline = true;
-    const formatted = sawRealNewline ? text : text.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
     emittedAnything = true;
-    enqueue(controller, onText(formatted));
+    enqueue(controller, onText(formatProse(text)));
+  };
+
+  const flushThinking = (controller, text) => {
+    if (!text) return;
+    if (typeof onThinking === "function") {
+      emittedAnything = true;
+      enqueue(controller, onThinking(formatProse(text)));
+    }
   };
 
   const handleChunkText = (controller, chunk) => {
@@ -159,6 +173,23 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
     }
 
     while (pending.length) {
+      if (inThinkTag) {
+        const closeIdx = pending.toLowerCase().indexOf(THINK_CLOSE);
+        if (closeIdx < 0) {
+          const holdLen = partialTagLength(pending, THINK_CLOSE);
+          const safeLen = pending.length - holdLen;
+          if (safeLen > 0) {
+            flushThinking(controller, pending.slice(0, safeLen));
+            pending = pending.slice(safeLen);
+          }
+          return;
+        }
+        if (closeIdx > 0) flushThinking(controller, pending.slice(0, closeIdx));
+        pending = pending.slice(closeIdx + THINK_CLOSE.length);
+        inThinkTag = false;
+        continue;
+      }
+
       if (inToolTag) {
         const closeIdx = pending.toLowerCase().indexOf(TOOL_CLOSE);
         if (closeIdx < 0) return;
@@ -175,17 +206,34 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
         continue;
       }
 
-      const openIdx = pending.toLowerCase().indexOf(TOOL_OPEN);
-      if (openIdx >= 0) {
-        if (openIdx > 0) flushText(controller, pending.slice(0, openIdx));
-        pending = pending.slice(openIdx);
-        inToolTag = true;
+      const lower = pending.toLowerCase();
+      const toolIdx = tools.length ? lower.indexOf(TOOL_OPEN) : -1;
+      const thinkIdx = lower.indexOf(THINK_OPEN);
+      let nextIdx = -1;
+      let nextKind = "";
+      if (toolIdx >= 0 && (thinkIdx < 0 || toolIdx < thinkIdx)) {
+        nextIdx = toolIdx;
+        nextKind = "tool";
+      } else if (thinkIdx >= 0) {
+        nextIdx = thinkIdx;
+        nextKind = "think";
+      }
+      if (nextIdx >= 0) {
+        if (nextIdx > 0) flushText(controller, pending.slice(0, nextIdx));
+        if (nextKind === "think") {
+          pending = pending.slice(nextIdx + THINK_OPEN.length);
+          inThinkTag = true;
+        } else {
+          pending = pending.slice(nextIdx);
+          inToolTag = true;
+        }
         continue;
       }
 
-      const holdTool = tools.length ? partialOpenTagLength(pending) : 0;
+      const holdTool = tools.length ? partialTagLength(pending, TOOL_OPEN) : 0;
+      const holdThink = partialTagLength(pending, THINK_OPEN);
       const holdEscape = (!sawRealNewline && pending.endsWith("\\")) ? 1 : 0;
-      const holdLen = Math.max(holdTool, holdEscape);
+      const holdLen = Math.max(holdTool, holdThink, holdEscape);
       const safeLen = pending.length - holdLen;
       if (safeLen > 0) {
         flushText(controller, pending.slice(0, safeLen));
@@ -197,7 +245,9 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
 
   const finalize = (controller) => {
     if (pending) {
-      if (tools.length && (inToolTag || holdingLeadingJson)) {
+      if (inThinkTag) {
+        flushThinking(controller, pending);
+      } else if (tools.length && (inToolTag || holdingLeadingJson)) {
         const calls = parseToolCalls(pending, tools);
         if (calls.length) {
           emittedAnything = true;

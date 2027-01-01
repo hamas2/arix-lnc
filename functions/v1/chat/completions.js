@@ -12,7 +12,7 @@ import {
   thinkingLevel,
   withSystemContext,
 } from "../../_shared/agent.js";
-import { requestDarkPsWs } from "../../_shared/darkps-ws.js";
+import { requestDarkPsWsStream } from "../../_shared/darkps-ws.js";
 
 function validMessages(messages) {
   return Array.isArray(messages) && messages.length > 0 && messages.length <= 200 && messages.every((item) => {
@@ -248,25 +248,15 @@ export async function onRequestPost({ request, env }) {
     ? message.content.map((part) => part?.image_url?.url || part?.image_url).filter((url) => typeof url === "string" && /^https?:\/\//i.test(url)).slice(0, 3)
     : []);
 
-  if (!tools.length && selected.darkPsModel && body.stream !== true) {
-    try {
-      const content = await requestDarkPsWs(agentUpstreamMessages, selected.darkPsModel, imageUrls, env);
-      if (content) {
-        return withCors(json({
-          id: chatId,
-          object: "chat.completion",
-          created,
-          model: selected.id,
-          choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-        }));
-      }
-    } catch { /* Use the HTTP DarkPs provider when the WebSocket provider is unavailable. */ }
-  }
-
   if (env.DARKPS_ENABLED !== "false") {
     try {
-      const darkResponse = await requestDarkPs(agentUpstreamMessages, env, imageUrls);
+      let darkResponse;
+      if (selected.darkPsModel && env.DARKPS_WS_ENABLED !== "false") {
+        try {
+          darkResponse = await requestDarkPsWsStream(agentUpstreamMessages, selected.darkPsModel, imageUrls, env);
+        } catch { /* Fall back to HTTP DarkPs */ }
+      }
+      if (!darkResponse) darkResponse = await requestDarkPs(agentUpstreamMessages, env, imageUrls);
       if (body.stream === true) {
         let sentRole = false;
         let toolIndex = 0;

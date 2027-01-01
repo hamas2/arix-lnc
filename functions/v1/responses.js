@@ -12,7 +12,7 @@ import {
   thinkingLevel,
   withSystemContext,
 } from "../_shared/agent.js";
-import { requestDarkPsWs } from "../_shared/darkps-ws.js";
+import { requestDarkPsWsStream } from "../_shared/darkps-ws.js";
 
 function textFromContent(content) {
   if (typeof content === "string") return content;
@@ -260,27 +260,15 @@ export async function onRequestPost({ request, env }) {
   const responseCreated = Math.floor(Date.now() / 1000);
   const imageUrls = inputImageUrls(body.input);
 
-  if (!tools.length && selected.darkPsModel && body.stream !== true) {
-    try {
-      const content = await requestDarkPsWs(agentMessagesWithTools, selected.darkPsModel, imageUrls, env);
-      if (content) {
-        return withCors(json({
-          id: responseId,
-          object: "response",
-          created_at: responseCreated,
-          status: "completed",
-          model: selected.id,
-          output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] }],
-          output_text: content,
-          usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
-        }));
-      }
-    } catch { /* Use the HTTP DarkPs provider when the WebSocket provider is unavailable. */ }
-  }
-
   if (env.DARKPS_ENABLED !== "false") {
     try {
-      const darkResponse = await requestDarkPs(agentMessagesWithTools, env, imageUrls);
+      let darkResponse;
+      if (selected.darkPsModel && env.DARKPS_WS_ENABLED !== "false") {
+        try {
+          darkResponse = await requestDarkPsWsStream(agentMessagesWithTools, selected.darkPsModel, imageUrls, env);
+        } catch { /* Fall back to HTTP DarkPs */ }
+      }
+      if (!darkResponse) darkResponse = await requestDarkPs(agentMessagesWithTools, env, imageUrls);
       if (body.stream === true) {
         let outputIndex = 0;
         let textOpen = false;

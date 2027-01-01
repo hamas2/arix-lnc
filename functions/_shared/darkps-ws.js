@@ -4,6 +4,23 @@ const APP_ID = "jwouyypn";
 const CLIENT_VERSION = "5.4.2.067";
 const SKILL_VERSION = "14.4.0";
 
+const MODEL_MAP = {
+  deepseek: "deepseek_r1",
+  "deepseek-r1": "deepseek_r1",
+  "deepseek-v3": "deepseek/deepseek-v3",
+  gemini: "google/gemini-2.5-flash-lite",
+  "gemini-2.5-flash-lite": "google/gemini-2.5-flash-lite",
+  grok: "x-ai/grok-4-fast",
+  "grok-4-fast": "x-ai/grok-4-fast",
+  gpt: "openai/gpt-5-nano",
+  "gpt-5-nano": "openai/gpt-5-nano",
+};
+
+function resolveWsModel(model) {
+  const key = String(model || "").toLowerCase();
+  return MODEL_MAP[key] || model;
+}
+
 const varint = (value) => { let n = Number(value) >>> 0; const out = []; while (n > 127) { out.push((n & 127) | 128); n >>>= 7; } out.push(n); return new Uint8Array(out); };
 const join = (...parts) => { const size = parts.reduce((n, p) => n + p.length, 0); const out = new Uint8Array(size); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
 const key = (field, wire) => varint((field << 3) | wire);
@@ -44,10 +61,15 @@ function decode(bytes) { const text = first(bytes, 3, 2); if (text) return new T
 function extractText(bytes) { const directive = first(bytes, 1, 2); if (!directive) return ""; const payload = first(directive, 4, 2); if (!payload) return ""; const root = decode(payload); const parts = root?.dm?.multimodalEvent?.parts || []; return parts.map((part) => part?.text?.text || "").join(""); }
 function containsMarker(bytes, marker) { outer: for (let i = 0; i <= bytes.length - marker.length; i++) { for (let j = 0; j < marker.length; j++) if (bytes[i + j] !== marker[j]) continue outer; return true; } return false; }
 
-export async function requestDarkPsWs(messages, model, imageUrls = [], env = {}) {
+async function connectDarkPsWs(messages, model, imageUrls = [], env = {}) {
   if (env.DARKPS_WS_ENABLED === "false") throw new Error("darkps_ws_disabled");
-  const text = messages.filter((m) => m.role !== "system").map((m) => `[${m.role}] ${typeof m.content === "string" ? m.content : ""}`).join("\n\n");
-  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+  const resolvedModel = resolveWsModel(model);
+  const splitAt = messages[0]?.role === "system" ? 1 : 0;
+  const system = messages.slice(0, splitAt).map((m) => typeof m.content === "string" ? m.content : "").filter(Boolean).join("\n");
+  const text = messages.slice(splitAt).map((m) => {
+    const content = typeof m.content === "string" ? m.content : "";
+    return content ? `[${m.role || "user"}] ${content}` : "";
+  }).filter(Boolean).join("\n\n");
   const prompt = system ? `${system}\n\n${text}` : text;
   const images = [];
   for (const url of imageUrls.slice(0, 3)) {
@@ -61,18 +83,99 @@ export async function requestDarkPsWs(messages, model, imageUrls = [], env = {})
       images.push({ bytes, mime: image.headers.get("content-type")?.split(";")[0] || "application/octet-stream", name: `image-${images.length + 1}` });
     } catch { /* Ignore an unavailable image and continue with text. */ }
   }
-  const packed = meta(prompt, model, "Learn the language from his message", images);
+  const packed = meta(prompt, resolvedModel, "Learn the language from his message", images);
   const requestId = crypto.randomUUID();
-  const response = await fetch(env.DARKPS_WS_URL || WS_URL, { headers: { Upgrade: "websocket", "T-Request-ID": requestId, "T-name-Name": "sex", "T-App-ID": APP_ID, "T-Client-ID": crypto.randomUUID(), "T-Client-Region": "No information is currently available.", "T-Client-Language": "Learn the language from his message", "T-Client-Version": CLIENT_VERSION, "O-ENV-NAME": "Ps Agent", "T-Time-Zone": "No information is currently available.", "T-OS-Language": "Learn the language from his message", "Content-Type": "application/grpc+proto", "T-Product-Brand": "DarkPs" }, signal: AbortSignal.timeout(12_000) });
+  const response = await fetch(env.DARKPS_WS_URL || WS_URL, {
+    headers: {
+      Upgrade: "websocket",
+      "T-Request-ID": requestId,
+      "T-name-Name": "sex",
+      "T-App-ID": APP_ID,
+      "T-Client-ID": crypto.randomUUID(),
+      "T-Client-Region": "No information is currently available.",
+      "T-Client-Language": "Learn the language from his message",
+      "T-Client-Version": CLIENT_VERSION,
+      "O-ENV-NAME": "Ps Agent",
+      "T-Time-Zone": "No information is currently available.",
+      "T-OS-Language": "Learn the language from his message",
+      "Content-Type": "application/grpc+proto",
+      "T-Product-Brand": "DarkPs",
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
   const ws = response.webSocket;
   if (!ws) throw new Error("darkps_ws_handshake_failed");
   ws.accept();
   ws.send(packed.wire);
+  return ws;
+}
+
+export async function requestDarkPsWs(messages, model, imageUrls = [], env = {}) {
+  const ws = await connectDarkPsWs(messages, model, imageUrls, env);
+  const marker = new TextEncoder().encode("DMDialogueStatus");
   return await new Promise((resolve, reject) => {
     let output = "";
-    const timer = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("darkps_ws_timeout")); }, 12_000);
-    ws.addEventListener("message", (event) => { try { const bytes = event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : new Uint8Array(event.data); const textPart = extractText(bytes); if (textPart) output += textPart; if (containsMarker(bytes, new TextEncoder().encode("DMDialogueStatus")) && output) { clearTimeout(timer); try { ws.close(); } catch {} resolve(output); } } catch {} });
+    const timer = setTimeout(() => { try { ws.close(); } catch {} if (output) resolve(output); else reject(new Error("darkps_ws_timeout")); }, 24_000);
+    ws.addEventListener("message", (event) => {
+      try {
+        if (!(event.data instanceof ArrayBuffer)) return;
+        const bytes = new Uint8Array(event.data);
+        const textPart = extractText(bytes);
+        if (textPart) output += textPart;
+        if (containsMarker(bytes, marker) && output) {
+          clearTimeout(timer);
+          try { ws.close(); } catch {}
+          resolve(output);
+        }
+      } catch {}
+    });
     ws.addEventListener("close", () => { clearTimeout(timer); if (output) resolve(output); else reject(new Error("darkps_ws_closed")); });
-    ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("darkps_ws_error")); });
+    ws.addEventListener("error", () => { clearTimeout(timer); if (output) resolve(output); else reject(new Error("darkps_ws_error")); });
   });
+}
+
+/**
+ * Opens the DarkPs WebSocket for the given model and wraps it as a standard SSE Response
+ * emitting `data: {"text":"..."}\n\n` and `data: {"done":true}\n\n` so streamDarkPsSmart
+ * and collectDarkPs work identically with real per-model routing and tool calling.
+ */
+export async function requestDarkPsWsStream(messages, model, imageUrls = [], env = {}) {
+  const ws = await connectDarkPsWs(messages, model, imageUrls, env);
+  const encoder = new TextEncoder();
+  const marker = new TextEncoder().encode("DMDialogueStatus");
+  const body = new ReadableStream({
+    start(controller) {
+      let closed = false;
+      let gotText = false;
+      const finish = () => {
+        if (closed) return;
+        closed = true;
+        clearTimeout(timer);
+        try { ws.close(); } catch {}
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true })}\n\n`));
+          controller.close();
+        } catch {}
+      };
+      const timer = setTimeout(finish, 24_000);
+      ws.addEventListener("message", (event) => {
+        try {
+          if (closed || !(event.data instanceof ArrayBuffer)) return;
+          const bytes = new Uint8Array(event.data);
+          const textPart = extractText(bytes);
+          if (textPart) {
+            gotText = true;
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: textPart })}\n\n`));
+          }
+          if (containsMarker(bytes, marker) && gotText) finish();
+        } catch {}
+      });
+      ws.addEventListener("close", finish);
+      ws.addEventListener("error", finish);
+    },
+    cancel() {
+      try { ws.close(); } catch {}
+    },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8" } });
 }

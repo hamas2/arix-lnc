@@ -13,7 +13,7 @@ import {
   thinkingLevel,
   withSystemContext,
 } from "../_shared/agent.js";
-import { requestDarkPsWs } from "../_shared/darkps-ws.js";
+import { requestDarkPsWsStream } from "../_shared/darkps-ws.js";
 
 function anthropicError(message, status, type = "invalid_request_error") {
   return withCors(json({ type: "error", error: { type, message } }, status));
@@ -225,27 +225,15 @@ export async function onRequestPost({ request, env }) {
   const agentMessagesWithTools = agentMessages(messages, tools, body.tool_choice);
   const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
 
-  if (!tools.length && selected.darkPsModel && body.stream !== true) {
-    try {
-      const content = await requestDarkPsWs(agentMessagesWithTools, selected.darkPsModel, [], env);
-      if (content) {
-        return withCors(json({
-          id: messageId,
-          type: "message",
-          role: "assistant",
-          model: selected.id,
-          content: [{ type: "text", text: content }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 0, output_tokens: 0 },
-        }));
-      }
-    } catch { /* Fall back to HTTP DarkPs */ }
-  }
-
   if (env.DARKPS_ENABLED !== "false") {
     try {
-      const darkResponse = await requestDarkPs(agentMessagesWithTools, env);
+      let darkResponse;
+      if (selected.darkPsModel && env.DARKPS_WS_ENABLED !== "false") {
+        try {
+          darkResponse = await requestDarkPsWsStream(agentMessagesWithTools, selected.darkPsModel, [], env);
+        } catch { /* Fall back to HTTP DarkPs */ }
+      }
+      if (!darkResponse) darkResponse = await requestDarkPs(agentMessagesWithTools, env);
       if (body.stream === true) {
         let blockIndex = 0;
         let textOpen = false;

@@ -298,11 +298,11 @@ export function agentMessages(messages, tools, toolChoice = "auto") {
   const withSystem = index < 0
     ? [{ role: "system", content: instruction }, ...messages]
     : messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);
-  if (withSystem.length > 4) {
+  if (withSystem.length >= 2) {
     const toolNames = tools.map((t) => t.function.name).slice(0, 12).join(", ");
     const reminder = {
       role: "system",
-      content: `REMINDER: Do not narrate 'I will check' or 'سأبدأ بفحص'. If you need to inspect files or run commands, emit <tool_call>{"name":"...","arguments":{}}</tool_call> immediately. Available tools: ${toolNames}`,
+      content: `ACTION RULE: Do NOT say 'سأبدأ بفحص' or 'I will check'. If you need files or commands, output <tool_call>{"name":"...","arguments":{}}</tool_call> right now. Tools: ${toolNames}`,
     };
     return [...withSystem.slice(0, -1), reminder, withSystem[withSystem.length - 1]];
   }

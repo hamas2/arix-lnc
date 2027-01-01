@@ -19,8 +19,9 @@ function contentParts(content, fileUrls) {
 export function darkPsPayload(messages, extraFileUrls = []) {
   const fileUrls = [];
   for (const url of extraFileUrls) addImageUrl(url, fileUrls);
-  const system = messages.filter((message) => message.role === "system").map((message) => contentParts(message.content, fileUrls)).filter(Boolean).join("\n");
-  const prompt = messages.filter((message) => message.role !== "system").map((message) => {
+  const splitAt = messages[0]?.role === "system" ? 1 : 0;
+  const system = messages.slice(0, splitAt).map((message) => contentParts(message.content, fileUrls)).filter(Boolean).join("\n");
+  const prompt = messages.slice(splitAt).map((message) => {
     const text = contentParts(message.content, fileUrls);
     return text ? `[${message.role || "user"}] ${text}` : "";
   }).filter(Boolean).join("\n\n");

@@ -6,6 +6,7 @@ import {
   agentMessages,
   cleanToolText,
   clipToolOutput,
+  hasIdentityOverride,
   normalizeTools,
   parseToolCalls,
   resolveMaxTokens,
@@ -239,6 +240,9 @@ export async function onRequestPost({ request, env }) {
   const upstreamUrl = `${UPSTREAMS[selected.host]}/api/chat`;
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const normalizedMessages = normalizeChatMessages(body.messages);
+  if (hasIdentityOverride(normalizedMessages)) {
+    return openAIError("أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.", 400, "identity_override");
+  }
   const upstreamMessages = withSystemContext(normalizedMessages, env, tools.length > 0, selected);
   const agentUpstreamMessages = agentMessages(upstreamMessages, tools, body.tool_choice);
   const think = thinkingLevel(body, selected);

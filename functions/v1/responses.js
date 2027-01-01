@@ -6,6 +6,7 @@ import {
   agentMessages,
   cleanToolText,
   clipToolOutput,
+  hasIdentityOverride,
   normalizeTools,
   parseToolCalls,
   resolveMaxTokens,
@@ -255,7 +256,11 @@ export async function onRequestPost({ request, env }) {
   if (!selected) return withCors(apiError("Unknown model. Use GET /v1/models to list available models.", 400, "model_not_found"));
 
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
-  const messages = withSystemContext(toMessages(body), env, tools.length > 0, selected);
+  const internalMessages = toMessages(body);
+  if (hasIdentityOverride(internalMessages)) {
+    return withCors(apiError("أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.", 400, "identity_override"));
+  }
+  const messages = withSystemContext(internalMessages, env, tools.length > 0, selected);
   if (!messages.length || messages.some((message) => message.content.length > 800_000)) {
     return withCors(apiError("input must contain readable text.", 400, "invalid_request_error"));
   }

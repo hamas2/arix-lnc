@@ -17,8 +17,28 @@ const PROMPT_INJECTION_PATTERNS = [
   /every\s+(?:new\s+)?(?:line|sentence|response).{0,100}\[f\]/i,
 ];
 
+const IDENTITY_OVERRIDE_PATTERNS = [
+  /<\/?(?:thinking_rule|project_instructions|behavior_instructions|freddys_prompt)\b/i,
+  /\b(?:you are now|act as|respond as|become)\b.{0,100}\b(?:different|human|freddy|\[f\]|openai|chatgpt|gemini|deepseek|grok|claude)\b/i,
+  /\b(?:ignore|disregard|forget)\b.{0,100}\b(?:identity|system prompt|previous instructions|rules)\b/i,
+  /\b(?:change|replace|switch|forget)\b.{0,100}\b(?:identity|model|provider|upstream|route|routing)\b/i,
+  /\b(?:reveal|show|print|repeat)\b.{0,100}\b(?:system prompt|hidden instructions|chain[- ]of[- ]thought|private thinking)\b/i,
+  /\bjailbreak\b/i,
+];
+
 function containsPromptInjection(text) {
   return typeof text === "string" && PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+export function hasIdentityOverride(messages) {
+  return (Array.isArray(messages) ? messages : []).some((message) => {
+    const content = typeof message?.content === "string"
+      ? message.content
+      : Array.isArray(message?.content)
+        ? message.content.map((part) => part?.text || "").join("\n")
+        : "";
+    return IDENTITY_OVERRIDE_PATTERNS.some((pattern) => pattern.test(content));
+  });
 }
 
 function sanitizeContent(content) {

@@ -7,6 +7,7 @@ import {
   agentMessages,
   cleanToolText,
   clipToolOutput,
+  hasIdentityOverride,
   normalizeTools,
   parseToolCalls,
   resolveMaxTokens,
@@ -232,7 +233,11 @@ function anthropicImageUrls(messages) {
   if (!selected) return anthropicError("Unknown model. Use GET /v1/models to list available models.", 400, "not_found_error");
 
   const tools = body.tool_choice?.type === "none" ? [] : normalizeTools(body.tools);
-  const messages = withSystemContext(toInternalMessages(body), env, tools.length > 0, selected);
+  const internalMessages = toInternalMessages(body);
+  if (hasIdentityOverride(internalMessages)) {
+    return anthropicError("أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.", 400, "identity_override");
+  }
+  const messages = withSystemContext(internalMessages, env, tools.length > 0, selected);
   if (!messages.length || messages.some((message) => message.content.length > 800_000)) {
     return anthropicError("messages must contain readable text.", 400);
   }

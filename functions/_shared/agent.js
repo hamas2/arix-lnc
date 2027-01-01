@@ -121,7 +121,9 @@ export function normalizeToolChoice(toolChoice) {
 }
 
 function compactToolsForPrompt(tools) {
-  return tools.map((tool) => {
+  const priority = /exec|shell|bash|run|read|write|edit|patch|search|grep|glob|find|list|dir|tree|browser|web|fetch|url/i;
+  const sorted = [...tools].sort((a, b) => Number(priority.test(b.function.name)) - Number(priority.test(a.function.name)));
+  return sorted.slice(0, 24).map((tool) => {
     const props = tool.function.parameters?.properties || {};
     const compactProps = {};
     for (const [k, v] of Object.entries(props)) {
@@ -129,7 +131,7 @@ function compactToolsForPrompt(tools) {
     }
     return {
       name: tool.function.name,
-      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 180),
+      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 100),
       parameters: {
         type: "object",
         properties: compactProps,
@@ -143,10 +145,9 @@ export function agentSystemContext(tools, toolChoice = "auto") {
   if (!tools.length) return "";
   const normalizedChoice = normalizeToolChoice(toolChoice);
   let choiceRule = [
-    "You are an autonomous coding agent, NOT a passive chatbot.",
-    "CRITICAL: NEVER reply with 'سأبدأ بفحص...' or 'I will check...' without actually calling a tool.",
-    "Whenever the user asks to inspect, analyze, find missing features, debug, or edit the project, emit <tool_call> IMMEDIATELY to read files or run commands.",
-    "Only answer without <tool_call> for pure greetings or after you already have the needed tool outputs.",
+    "You have FULL normal workspace access via the tools below (NO sudo/root needed — NEVER say you lack permissions or ask the user to paste files).",
+    "To be fast like Antigravity, emit MULTIPLE <tool_call> lines in ONE response whenever reading several files or running independent checks in parallel.",
+    "Always reply in the user's language (Arabic if they write Arabic). Never narrate 'سأبدأ بفحص...' without calling a tool.",
   ].join(" ");
   if (normalizedChoice === "required") {
     choiceRule = "You must call at least one of the listed tools right now.";
@@ -155,17 +156,12 @@ export function agentSystemContext(tools, toolChoice = "auto") {
   }
   const sampleTool = tools.find((t) => /exec_command|run_command|shell|bash|read_file/i.test(t.function.name)) || tools[0];
   return [
-    "You are Arix, a fast, autonomous senior software engineer connected to an agent runtime with tools.",
-    "FOLLOW THIS 4-PHASE AGENT LOOP:",
-    "1. MAP: List/search files excluding build/, app/build/, node_modules/, .git/, and cache folders.",
-    "2. READ: Open and read the actual source, config, and manifest files one by one before judging or editing.",
-    "3. EDIT/VERIFY: When edits are requested, apply minimal targeted changes and run checks/tests to verify.",
-    "4. REPORT: Write a concise, well-structured Markdown report backed ONLY by code you actually read (real paths, symbols, bugs, and gaps). Never guess from filenames or emit generic checklists.",
-    "Use real newlines and clean Markdown in your prose.",
-    "To call a tool, output ONLY valid JSON inside <tool_call>...</tool_call> (double quotes on all keys and string values):",
+    "You are Arix, a fast autonomous coding agent.",
+    "Workflow: 1) List files excluding build/, node_modules/, .git/. 2) Read real source/config files in parallel (<tool_call> per file). 3) Edit & verify when asked. 4) Give a concise Markdown report backed ONLY by code you read.",
+    "Format: emit one or more strict JSON lines with no surrounding markdown:",
     `<tool_call>{"name":"${sampleTool.function.name}","arguments":{}}</tool_call>`,
     choiceRule,
-    "AVAILABLE TOOLS:",
+    "TOOLS:",
     JSON.stringify(compactToolsForPrompt(tools)),
   ].join("\n");
 }
@@ -318,15 +314,15 @@ export function agentMessages(messages, tools, toolChoice = "auto") {
 
   if (lastMsg?.role === "tool") {
     const content = toolTurns <= 4
-      ? `AGENT LOOP (Step ${toolTurns + 1}): You just got tool output. Do NOT stop here, do NOT summarize from filenames, and do NOT ask permission ("هل تود مني..."). Emit <tool_call> NOW to READ the actual source/config files relevant to the user's request before answering. Tools: ${toolNames}`
-      : `AGENT LOOP (Step ${toolTurns + 1}): If you have read enough real code to give concrete, file-backed findings (or completed the requested edits & checks), write your concise Markdown report now. Otherwise emit one more targeted <tool_call>. Tools: ${toolNames}`;
+      ? `STEP ${toolTurns + 1}: Emit multiple parallel <tool_call> lines NOW to read the actual source/config files. Do NOT refuse, do NOT summarize from filenames, and do NOT ask permission. Tools: ${toolNames}`
+      : `STEP ${toolTurns + 1}: Write a concise report in the user's language backed by the code you read, or emit targeted <tool_call> lines if more files are needed. Tools: ${toolNames}`;
     return [...withSystem, { role: "system", content }];
   }
 
   if (withSystem.length >= 2) {
     const reminder = {
       role: "system",
-      content: `ACTION RULE: Do NOT say 'سأبدأ بفحص' or 'I will check'. Emit <tool_call>{"name":"...","arguments":{}}</tool_call> right now to inspect/read files. Tools: ${toolNames}`,
+      content: `ACTION: You have full workspace access (no sudo needed). Match the user's language. Emit <tool_call> lines NOW (parallel calls allowed) instead of narrating. Tools: ${toolNames}`,
     };
     return [...withSystem.slice(0, -1), reminder, lastMsg];
   }

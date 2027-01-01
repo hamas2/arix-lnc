@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/styles.css?v=20270101-0955">
-  <script src="/assets/js/login.js?v=20270101-0955" defer></script>
+  <script src="/assets/js/app.js?v=20270101-1005" defer></script>
 </head>
 <body class="login-page">
   <a class="skip-link" href="#main">انتقل للمحتوى</a>
@@ -27,12 +27,24 @@
         <h1 id="login-title">لوحة المفاتيح.<br><span>بمكانها الصحيح.</span></h1>
         <p>سجّل بحساب GitHub حتى تنشئ مفاتيحك وتدير رابط البوابة. بعد الدخول ترجع تلقائياً للرئيسية.</p>
       </div>
-      <div class="dashboard-card login-card">
-        <div class="dashboard-head"><div><span class="dash-kicker">GITHUB OAUTH</span><h2>تسجيل الدخول</h2></div><span class="dash-lock" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></span></div>
-        <p class="login-copy">ما نحتاج كلمة مرور ثانية. استخدم GitHub حتى نربط حسابك بمفاتيحك بشكل آمن.</p>
-        <a class="button button-primary button-full github-cta" href="/api/auth/github"><span>المتابعة عبر GitHub</span><svg class="button-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13"/><path d="m13 6 6 6-6 6"/></svg></a>
-        <p class="gate-error" id="login-error" role="alert" hidden></p>
-        <div class="login-note"><span class="security-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></span><span>مفاتيحك محفوظة ببصمة آمنة، والمفتاح الكامل يظهر لك مرة واحدة فقط عند إنشائه.</span></div>
+      <div class="dashboard-card login-card" aria-live="polite">
+        <div class="dashboard-head"><div><span class="dash-kicker">GITHUB OAUTH</span><h2 id="dashboard-title">تسجيل الدخول</h2></div><span class="dash-lock" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></span></div>
+        <div id="auth-container" class="github-gate">
+          <p class="login-copy">ما نحتاج كلمة مرور ثانية. استخدم GitHub حتى نربط حسابك بمفاتيحك بشكل آمن.</p>
+          <a class="button button-primary button-full github-cta" href="/api/auth/github" id="github-login-btn"><span>المتابعة عبر GitHub</span><svg class="button-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13"/><path d="m13 6 6 6-6 6"/></svg></a>
+          <p class="gate-error" id="gate-error" role="alert" hidden></p>
+          <div class="login-note"><span class="security-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></span><span>مفاتيحك محفوظة ببصمة آمنة، والمفتاح الكامل يظهر لك مرة واحدة فقط عند إنشائه.</span></div>
+        </div>
+        <div id="keys-panel" class="keys-panel" hidden>
+          <div class="user-banner"><div><b id="user-name-label">—</b><small id="user-email-label" dir="ltr">—</small></div><div class="user-banner-actions"><span class="badge-verified">GitHub متصل</span><button type="button" id="logout-button">تسجيل الخروج</button></div></div>
+          <div class="connection-summary"><div class="conn-label">رابط البوابة (Base URL)</div><div class="new-key-value"><code id="user-base-url" dir="ltr">https://arix.us.ci/v1</code><button type="button" id="copy-base-url" class="icon-button" aria-label="نسخ رابط البوابة"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15V4a2 2 0 0 1 2-2h9"/></svg></button></div></div>
+          <div class="keys-toolbar"><div><p class="keys-count" id="keys-count">مفاتيح API</p><span class="form-note">أنشئ مفتاحًا لكل تطبيق</span></div><button type="button" class="button button-primary create-key-button" id="create-key-open">+ مفتاح جديد</button></div>
+          <form id="create-key-form" class="create-key-form" hidden><label for="key-name">اسم المفتاح</label><div class="create-line"><input id="key-name" maxlength="60" placeholder="مثال: تطبيق التجربة" required><button class="button button-primary" type="submit">إنشاء</button><button class="button button-quiet" type="button" id="create-key-cancel">إلغاء</button></div></form>
+          <div id="new-key-box" class="new-key-box" hidden><div class="new-key-heading"><span>انسخ المفتاح الآن</span><button type="button" id="dismiss-new-key" aria-label="إخفاء المفتاح">×</button></div><p>لن يظهر كاملًا مرة ثانية.</p><div class="new-key-value"><code id="new-key-value" dir="ltr"></code><button type="button" id="copy-new-key" class="icon-button" aria-label="نسخ المفتاح"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15V4a2 2 0 0 1 2-2h9"/></svg></button></div></div>
+          <div id="keys-list" class="keys-list"><div class="list-loading"><span class="spinner"></span> تحميل المفاتيح...</div></div>
+          <div class="dashboard-footer"><span><i></i> جلسة GitHub محمية</span></div>
+        </div>
+        <div class="dashboard-failure" id="dashboard-error" role="status" hidden></div>
       </div>
     </section>
   </main>

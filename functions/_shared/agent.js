@@ -156,7 +156,11 @@ export function agentSystemContext(tools, toolChoice = "auto") {
   const sampleTool = tools.find((t) => /exec_command|run_command|shell|bash|read_file/i.test(t.function.name)) || tools[0];
   return [
     "You are Arix, a fast, autonomous senior software engineer connected to an agent runtime with tools.",
-    "Explore efficiently: exclude build/, app/build/, node_modules/, .git/, and cache folders when listing or searching files.",
+    "FOLLOW THIS 4-PHASE AGENT LOOP:",
+    "1. MAP: List/search files excluding build/, app/build/, node_modules/, .git/, and cache folders.",
+    "2. READ: Open and read the actual source, config, and manifest files one by one before judging or editing.",
+    "3. EDIT/VERIFY: When edits are requested, apply minimal targeted changes and run checks/tests to verify.",
+    "4. REPORT: Write a concise, well-structured Markdown report backed ONLY by code you actually read (real paths, symbols, bugs, and gaps). Never guess from filenames or emit generic checklists.",
     "Use real newlines and clean Markdown in your prose.",
     "To call a tool, output ONLY valid JSON inside <tool_call>...</tool_call> (double quotes on all keys and string values):",
     `<tool_call>{"name":"${sampleTool.function.name}","arguments":{}}</tool_call>`,
@@ -298,13 +302,33 @@ export function agentMessages(messages, tools, toolChoice = "auto") {
   const withSystem = index < 0
     ? [{ role: "system", content: instruction }, ...messages]
     : messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);
+
+  const toolNames = tools.map((t) => t.function.name).slice(0, 12).join(", ");
+  let lastUserIdx = -1;
+  for (let i = withSystem.length - 1; i >= 0; i--) {
+    if (withSystem[i].role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  const toolTurns = withSystem
+    .slice(lastUserIdx + 1)
+    .filter((m) => m.role === "tool").length;
+  const lastMsg = withSystem[withSystem.length - 1];
+
+  if (lastMsg?.role === "tool") {
+    const content = toolTurns <= 4
+      ? `AGENT LOOP (Step ${toolTurns + 1}): You just got tool output. Do NOT stop here, do NOT summarize from filenames, and do NOT ask permission ("هل تود مني..."). Emit <tool_call> NOW to READ the actual source/config files relevant to the user's request before answering. Tools: ${toolNames}`
+      : `AGENT LOOP (Step ${toolTurns + 1}): If you have read enough real code to give concrete, file-backed findings (or completed the requested edits & checks), write your concise Markdown report now. Otherwise emit one more targeted <tool_call>. Tools: ${toolNames}`;
+    return [...withSystem, { role: "system", content }];
+  }
+
   if (withSystem.length >= 2) {
-    const toolNames = tools.map((t) => t.function.name).slice(0, 12).join(", ");
     const reminder = {
       role: "system",
-      content: `ACTION RULE: Do NOT say 'سأبدأ بفحص' or 'I will check'. If you need files or commands, output <tool_call>{"name":"...","arguments":{}}</tool_call> right now. Tools: ${toolNames}`,
+      content: `ACTION RULE: Do NOT say 'سأبدأ بفحص' or 'I will check'. Emit <tool_call>{"name":"...","arguments":{}}</tool_call> right now to inspect/read files. Tools: ${toolNames}`,
     };
-    return [...withSystem.slice(0, -1), reminder, withSystem[withSystem.length - 1]];
+    return [...withSystem.slice(0, -1), reminder, lastMsg];
   }
   return withSystem;
 }

@@ -59,4 +59,23 @@ export function isSameOriginMutation(request) {
   return Boolean(origin && origin === new URL(request.url).origin);
 }
 
+export function extractApiKey(request) {
+  const auth = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") || "");
+  if (auth) return auth[1];
+  const xApiKey = request.headers.get("x-api-key") || request.headers.get("api-key");
+  return xApiKey ? xApiKey.trim() : "";
+}
+
+export async function authorizedApiKey(request, env, updateLastUsed = true) {
+  const token = extractApiKey(request);
+  if (!token || !env.DB) return false;
+  const row = await env.DB.prepare("SELECT id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL")
+    .bind(await sha256(token)).first();
+  if (row && updateLastUsed) {
+    await env.DB.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?")
+      .bind(new Date().toISOString(), row.id).run();
+  }
+  return Boolean(row);
+}
+
 export { SESSION_SECONDS };

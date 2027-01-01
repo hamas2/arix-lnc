@@ -1,0 +1,330 @@
+/* Anthropic Messages API (/v1/messages) compatibility for Claude Code, OpenCode, and Anthropic SDKs. */
+import { MODELS, UPSTREAMS } from "../_shared/models.js";
+import { authorizedApiKey } from "../_shared/auth.js";
+import { corsHeaders, json, readJson, withCors } from "../_shared/http.js";
+import { collectDarkPs, requestDarkPs, streamDarkPs } from "../_shared/darkps.js";
+import {
+  agentMessages,
+  cleanToolText,
+  normalizeTools,
+  parseToolCalls,
+  resolveMaxTokens,
+  thinkingLevel,
+  withSystemContext,
+} from "../_shared/agent.js";
+import { requestDarkPsWs } from "../_shared/darkps-ws.js";
+
+function anthropicError(message, status, type = "invalid_request_error") {
+  return withCors(json({ type: "error", error: { type, message } }, status));
+}
+
+function anthropicEvent(event, data) {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function textFromAnthropicSystem(system) {
+  if (typeof system === "string") return system;
+  if (!Array.isArray(system)) return "";
+  return system.filter((part) => part && typeof part.text === "string").map((part) => part.text).join("\n");
+}
+
+function toInternalMessages(body) {
+  const messages = [];
+  const systemText = textFromAnthropicSystem(body.system);
+  if (systemText.trim()) messages.push({ role: "system", content: systemText.trim() });
+
+  if (!Array.isArray(body.messages)) return messages;
+  for (const item of body.messages) {
+    if (!item || !["user", "assistant"].includes(item.role)) continue;
+    if (typeof item.content === "string") {
+      messages.push({ role: item.role, content: item.content });
+      continue;
+    }
+    if (!Array.isArray(item.content)) continue;
+    const textParts = [];
+    for (const part of item.content) {
+      if (!part || typeof part !== "object") continue;
+      if (part.type === "text" && typeof part.text === "string") {
+        textParts.push(part.text);
+      } else if (part.type === "tool_use") {
+        textParts.push(`<tool_call>${JSON.stringify({ name: part.name, arguments: part.input || {} })}</tool_call>`);
+      } else if (part.type === "tool_result") {
+        const resultText = typeof part.content === "string"
+          ? part.content
+          : (Array.isArray(part.content) ? part.content.map((c) => c?.text || JSON.stringify(c)).join("\n") : JSON.stringify(part.content ?? ""));
+        textParts.push(`[tool_result${part.tool_use_id ? ` id=${part.tool_use_id}` : ""}] ${resultText}`);
+      }
+    }
+    const combined = textParts.join("\n").trim();
+    if (combined) messages.push({ role: item.role, content: combined });
+  }
+  return messages;
+}
+
+function buildContentBlocks(text, toolCalls) {
+  const blocks = [];
+  const cleaned = toolCalls.length ? cleanToolText(text, toolCalls) : text;
+  if (cleaned) blocks.push({ type: "text", text: cleaned });
+  for (const call of toolCalls) {
+    let input = {};
+    try { input = JSON.parse(call.function.arguments); } catch { input = {}; }
+    blocks.push({ type: "tool_use", id: call.id, name: call.function.name, input });
+  }
+  if (!blocks.length) blocks.push({ type: "text", text: "" });
+  return blocks;
+}
+
+function emitAnthropicSse({ messageId, model, content, toolCalls, usage }) {
+  const safeUsage = usage || { input_tokens: 0, output_tokens: 0 };
+  const blocks = buildContentBlocks(content, toolCalls);
+  const stopReason = toolCalls.length ? "tool_use" : "end_turn";
+  const events = [
+    anthropicEvent("message_start", {
+      type: "message_start",
+      message: {
+        id: messageId,
+        type: "message",
+        role: "assistant",
+        model,
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: safeUsage.input_tokens, output_tokens: 0 },
+      },
+    }),
+  ];
+  blocks.forEach((block, index) => {
+    if (block.type === "text") {
+      events.push(anthropicEvent("content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } }));
+      if (block.text) {
+        events.push(anthropicEvent("content_block_delta", { type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } }));
+      }
+      events.push(anthropicEvent("content_block_stop", { type: "content_block_stop", index }));
+    } else if (block.type === "tool_use") {
+      events.push(anthropicEvent("content_block_start", {
+        type: "content_block_start",
+        index,
+        content_block: { type: "tool_use", id: block.id, name: block.name, input: {} },
+      }));
+      events.push(anthropicEvent("content_block_delta", {
+        type: "content_block_delta",
+        index,
+        delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) },
+      }));
+      events.push(anthropicEvent("content_block_stop", { type: "content_block_stop", index }));
+    }
+  });
+  events.push(
+    anthropicEvent("message_delta", {
+      type: "message_delta",
+      delta: { stop_reason: stopReason, stop_sequence: null },
+      usage: { output_tokens: safeUsage.output_tokens },
+    }),
+    anthropicEvent("message_stop", { type: "message_stop" }),
+  );
+  return withCors(new Response(events.join(""), {
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    },
+  }));
+}
+
+function streamOllamaAnthropic(upstream, model, messageId) {
+  const reader = upstream.body.pipeThrough(new TextDecoderStream()).getReader();
+  const encoder = new TextEncoder();
+  let buffer = "";
+  let finished = false;
+  const start = [
+    anthropicEvent("message_start", {
+      type: "message_start",
+      message: { id: messageId, type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } },
+    }),
+    anthropicEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+  ].join("");
+
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(encoder.encode(start)); },
+    async pull(controller) {
+      try {
+        while (true) {
+          const newline = buffer.indexOf("\n");
+          if (newline >= 0) {
+            const line = buffer.slice(0, newline).trim();
+            buffer = buffer.slice(newline + 1);
+            if (!line) continue;
+            const item = JSON.parse(line);
+            if (item.message?.content) {
+              controller.enqueue(encoder.encode(anthropicEvent("content_block_delta", {
+                type: "content_block_delta",
+                index: 0,
+                delta: { type: "text_delta", text: item.message.content },
+              })));
+            }
+            if (item.done) {
+              controller.enqueue(encoder.encode([
+                anthropicEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+                anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: item.eval_count || 0 } }),
+                anthropicEvent("message_stop", { type: "message_stop" }),
+              ].join("")));
+              finished = true;
+              controller.close();
+            }
+            return;
+          }
+          const { value, done } = await reader.read();
+          if (done) {
+            if (!finished) {
+              controller.enqueue(encoder.encode([
+                anthropicEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+                anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } }),
+                anthropicEvent("message_stop", { type: "message_stop" }),
+              ].join("")));
+            }
+            controller.close();
+            return;
+          }
+          buffer += value;
+        }
+      } catch {
+        controller.enqueue(encoder.encode(anthropicEvent("error", { type: "error", error: { type: "api_error", message: "Upstream stream failed." } })));
+        controller.close();
+      }
+    },
+    async cancel() { await reader.cancel(); },
+  });
+  return withCors(new Response(body, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" },
+  }));
+}
+
+export async function onRequestOptions() { return new Response(null, { status: 204, headers: corsHeaders }); }
+
+export async function onRequestPost({ request, env }) {
+  if (!await authorizedApiKey(request, env)) return anthropicError("A valid API key is required.", 401, "authentication_error");
+  let body;
+  try { body = await readJson(request); } catch (error) {
+    return anthropicError(error.message === "body_too_large" ? "Request body is too large." : "Request body must be valid JSON.", error.message === "body_too_large" ? 413 : 400);
+  }
+  const selected = MODELS.find((model) => model.id === body.model);
+  if (!selected) return anthropicError("Unknown model. Use GET /v1/models to list available models.", 400, "not_found_error");
+
+  const tools = body.tool_choice?.type === "none" ? [] : normalizeTools(body.tools);
+  const messages = withSystemContext(toInternalMessages(body), env, tools.length > 0);
+  if (!messages.length || messages.some((message) => message.content.length > 400_000)) {
+    return anthropicError("messages must contain readable text.", 400);
+  }
+
+  const numPredict = resolveMaxTokens(body.max_tokens, 4096);
+  const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
+  if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return anthropicError("temperature must be between 0 and 2.", 400);
+
+  const agentMessagesWithTools = agentMessages(messages, tools, body.tool_choice);
+  const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
+
+  if (!tools.length && selected.darkPsModel && body.stream !== true) {
+    try {
+      const content = await requestDarkPsWs(agentMessagesWithTools, selected.darkPsModel, [], env);
+      if (content) {
+        return withCors(json({
+          id: messageId,
+          type: "message",
+          role: "assistant",
+          model: selected.id,
+          content: [{ type: "text", text: content }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 0, output_tokens: 0 },
+        }));
+      }
+    } catch { /* Fall back to HTTP DarkPs */ }
+  }
+
+  if (env.DARKPS_ENABLED !== "false") {
+    try {
+      const darkResponse = await requestDarkPs(agentMessagesWithTools, env);
+      if (body.stream === true && !tools.length) {
+        const initial = [
+          anthropicEvent("message_start", {
+            type: "message_start",
+            message: { id: messageId, type: "message", role: "assistant", model: selected.id, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } },
+          }),
+          anthropicEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+        ].join("");
+        const stream = streamDarkPs(
+          darkResponse,
+          (text) => anthropicEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }),
+          () => [
+            anthropicEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+            anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } }),
+            anthropicEvent("message_stop", { type: "message_stop" }),
+          ].join(""),
+          initial,
+        );
+        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
+      }
+      const content = await collectDarkPs(darkResponse);
+      if (content) {
+        const toolCalls = parseToolCalls(content, tools);
+        if (body.stream === true) {
+          return emitAnthropicSse({ messageId, model: selected.id, content, toolCalls });
+        }
+        return withCors(json({
+          id: messageId,
+          type: "message",
+          role: "assistant",
+          model: selected.id,
+          content: buildContentBlocks(content, toolCalls),
+          stop_reason: toolCalls.length ? "tool_use" : "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 0, output_tokens: 0 },
+        }));
+      }
+    } catch { /* Fall back to Ollama */ }
+  }
+
+  let upstream;
+  const think = thinkingLevel(body, selected);
+  const shouldStreamUpstream = body.stream === true && tools.length === 0;
+  try {
+    upstream = await fetch(`${UPSTREAMS[selected.host]}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: selected.source,
+        messages: agentMessagesWithTools,
+        stream: shouldStreamUpstream,
+        ...(think ? { think } : {}),
+        keep_alive: "15m",
+        options: { num_predict: numPredict, temperature },
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+  } catch {
+    return anthropicError("The selected upstream model is unavailable right now.", 502, "api_error");
+  }
+  if (!upstream.ok) return anthropicError("The upstream model rejected the request or is unavailable.", 502, "api_error");
+  if (shouldStreamUpstream) return streamOllamaAnthropic(upstream, selected.id, messageId);
+
+  let result;
+  try { result = await upstream.json(); } catch { return anthropicError("The upstream model returned an invalid response.", 502, "api_error"); }
+  const content = result.message?.content;
+  if (typeof content !== "string") return anthropicError("The upstream model returned an empty response.", 502, "api_error");
+  const toolCalls = parseToolCalls(content, tools);
+  const usage = { input_tokens: result.prompt_eval_count || 0, output_tokens: result.eval_count || 0 };
+  if (body.stream === true) {
+    return emitAnthropicSse({ messageId, model: selected.id, content, toolCalls, usage });
+  }
+  return withCors(json({
+    id: messageId,
+    type: "message",
+    role: "assistant",
+    model: selected.id,
+    content: buildContentBlocks(content, toolCalls),
+    stop_reason: toolCalls.length ? "tool_use" : "end_turn",
+    stop_sequence: null,
+    usage,
+  }));
+}

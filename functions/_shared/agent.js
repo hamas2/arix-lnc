@@ -1,24 +1,139 @@
-/* OpenAI-compatible tool calling adapter for providers that return plain text. */
+/* OpenAI/Codex/Anthropic-compatible tool calling adapter for plain-text providers. */
+import { DEFAULT_SYSTEM_CONTEXT } from "./models.js";
+
+const BUILTIN_TOOL_SCHEMAS = {
+  local_shell: {
+    description: "Execute a shell command in the local environment.",
+    parameters: {
+      type: "object",
+      properties: {
+        command: { type: "array", items: { type: "string" }, description: "Command and arguments to execute." },
+        workdir: { type: "string", description: "Optional working directory." },
+        timeout_ms: { type: "integer", description: "Optional timeout in milliseconds." },
+      },
+      required: ["command"],
+    },
+  },
+  web_search: {
+    description: "Search the web for up-to-date information.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", description: "Search query." } },
+      required: ["query"],
+    },
+  },
+  web_search_preview: {
+    description: "Search the web for up-to-date information.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", description: "Search query." } },
+      required: ["query"],
+    },
+  },
+};
+
+function normalizeSingleTool(tool) {
+  if (!tool || typeof tool !== "object") return null;
+  if (tool.type === "function" && tool.function && typeof tool.function.name === "string") {
+    return {
+      type: "function",
+      function: {
+        name: tool.function.name,
+        description: typeof tool.function.description === "string" ? tool.function.description.slice(0, 4000) : "",
+        parameters: tool.function.parameters && typeof tool.function.parameters === "object"
+          ? tool.function.parameters
+          : { type: "object", properties: {} },
+      },
+    };
+  }
+  if ((tool.type === "function" || !tool.type) && typeof tool.name === "string") {
+    const schema = tool.parameters || tool.input_schema;
+    return {
+      type: "function",
+      function: {
+        name: tool.name,
+        description: typeof tool.description === "string" ? tool.description.slice(0, 4000) : "",
+        parameters: schema && typeof schema === "object" ? schema : { type: "object", properties: {} },
+      },
+    };
+  }
+  if (tool.type === "custom" && typeof tool.name === "string") {
+    const schema = tool.parameters || tool.input_schema || {
+      type: "object",
+      properties: { input: { type: "string", description: "Input payload for the custom tool." } },
+      required: ["input"],
+    };
+    return {
+      type: "function",
+      function: {
+        name: tool.name,
+        description: typeof tool.description === "string" ? tool.description.slice(0, 4000) : `Custom tool ${tool.name}`,
+        parameters: schema,
+      },
+    };
+  }
+  if (typeof tool.type === "string" && BUILTIN_TOOL_SCHEMAS[tool.type]) {
+    const builtin = BUILTIN_TOOL_SCHEMAS[tool.type];
+    return {
+      type: "function",
+      function: {
+        name: typeof tool.name === "string" ? tool.name : tool.type,
+        description: typeof tool.description === "string" ? tool.description.slice(0, 4000) : builtin.description,
+        parameters: builtin.parameters,
+      },
+    };
+  }
+  if (typeof tool.name === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(tool.name)) {
+    return {
+      type: "function",
+      function: {
+        name: tool.name,
+        description: typeof tool.description === "string" ? tool.description.slice(0, 4000) : "",
+        parameters: tool.parameters && typeof tool.parameters === "object"
+          ? tool.parameters
+          : (tool.input_schema && typeof tool.input_schema === "object" ? tool.input_schema : { type: "object", properties: {} }),
+      },
+    };
+  }
+  return null;
+}
 
 export function normalizeTools(tools) {
   if (!Array.isArray(tools) || tools.length === 0) return [];
-  return tools.slice(0, 32).filter((tool) => tool?.type === "function" && typeof tool.function?.name === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(tool.function.name)).map((tool) => ({
-    type: "function",
-    function: {
-      name: tool.function.name,
-      description: typeof tool.function.description === "string" ? tool.function.description.slice(0, 2000) : "",
-      parameters: tool.function.parameters && typeof tool.function.parameters === "object" ? tool.function.parameters : { type: "object", properties: {} },
-    },
-  }));
+  return tools
+    .slice(0, 64)
+    .map(normalizeSingleTool)
+    .filter((tool) => tool && /^[A-Za-z0-9_.-]{1,64}$/.test(tool.function.name));
+}
+
+export function normalizeToolChoice(toolChoice) {
+  if (!toolChoice) return "auto";
+  if (typeof toolChoice === "string") {
+    if (toolChoice === "any") return "required";
+    return toolChoice;
+  }
+  if (typeof toolChoice === "object") {
+    const name = toolChoice.name || toolChoice.function?.name;
+    if (typeof name === "string" && name) return `required:${name}`;
+    if (toolChoice.type === "any") return "required";
+  }
+  return "auto";
 }
 
 export function agentSystemContext(tools, toolChoice = "auto") {
   if (!tools.length) return "";
+  const normalizedChoice = normalizeToolChoice(toolChoice);
+  let choiceRule = "Only call a tool listed below. Arguments must be a JSON object matching its schema. If no tool is needed, answer normally.";
+  if (normalizedChoice === "required") {
+    choiceRule = "You must call at least one of the listed tools before answering.";
+  } else if (normalizedChoice.startsWith("required:")) {
+    choiceRule = `You must call the tool "${normalizedChoice.slice(9)}" with valid JSON arguments.`;
+  }
   return [
-    "You are connected to an agent runtime with tools.",
-    "When a tool is needed, respond with exactly one line in this format and no markdown:",
+    "You are connected to an agent runtime with tools (files, terminal, browser, search, etc.).",
+    "When a tool is needed, respond with one or more lines in this exact format and no surrounding markdown:",
     "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>",
-    toolChoice === "required" ? "You must call one of the listed tools before answering." : "Only call a tool listed below. Arguments must be a JSON object matching its schema. If no tool is needed, answer normally.",
+    choiceRule,
     "AVAILABLE TOOLS:",
     JSON.stringify(tools),
   ].join("\n");
@@ -26,35 +141,59 @@ export function agentSystemContext(tools, toolChoice = "auto") {
 
 function declaredToolNames(tools) { return new Set(tools.map((tool) => tool.function.name)); }
 
+function tryPushCalls(raw, names, calls) {
+  let value;
+  try { value = JSON.parse(raw); } catch { return; }
+  const list = Array.isArray(value) ? value : value?.tool_calls || [value];
+  for (const item of list) {
+    if (calls.length >= 16) break;
+    const fn = item?.function || item;
+    const name = fn?.name;
+    if (!names.has(name)) continue;
+    let args = fn.arguments ?? item.arguments ?? fn.input ?? item.input ?? {};
+    if (typeof args === "string") {
+      try { args = JSON.parse(args); } catch { continue; }
+    }
+    if (!args || typeof args !== "object" || Array.isArray(args)) continue;
+    calls.push({
+      id: `call_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
+      type: "function",
+      function: { name, arguments: JSON.stringify(args) },
+    });
+  }
+}
+
 export function parseToolCalls(text, tools) {
   if (typeof text !== "string" || !tools.length) return [];
   const names = declaredToolNames(tools);
   const calls = [];
-  const patterns = [/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi, /```(?:json)?\s*([\s\S]*?"(?:name|function)"[\s\S]*?)\s*```/gi];
+  const patterns = [
+    /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi,
+    /```(?:json)?\s*([\s\S]*?"(?:name|function)"[\s\S]*?)\s*```/gi,
+  ];
   for (const pattern of patterns) {
     let match;
-    while ((match = pattern.exec(text)) && calls.length < 8) {
-      let value;
-      try { value = JSON.parse(match[1]); } catch { continue; }
-      const list = Array.isArray(value) ? value : value.tool_calls || [value];
-      for (const item of list) {
-        const fn = item?.function || item;
-        const name = fn?.name;
-        if (!names.has(name)) continue;
-        let args = fn.arguments ?? item.arguments ?? {};
-        if (typeof args === "string") { try { args = JSON.parse(args); } catch { continue; } }
-        if (!args || typeof args !== "object" || Array.isArray(args)) continue;
-        calls.push({ id: `call_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`, type: "function", function: { name, arguments: JSON.stringify(args) } });
-      }
+    while ((match = pattern.exec(text)) && calls.length < 16) {
+      tryPushCalls(match[1], names, calls);
     }
     if (calls.length) break;
+  }
+  if (!calls.length) {
+    const trimmed = text.trim();
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      tryPushCalls(trimmed, names, calls);
+    }
   }
   return calls;
 }
 
 export function cleanToolText(text, calls) {
   if (!calls.length) return text;
-  return text.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").replace(/```(?:json)?[\s\S]*?```/gi, "").trim() || null;
+  const cleaned = text
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
+    .replace(/```(?:json)?[\s\S]*?```/gi, "")
+    .trim();
+  return cleaned || null;
 }
 
 export function agentMessages(messages, tools, toolChoice = "auto") {
@@ -63,4 +202,28 @@ export function agentMessages(messages, tools, toolChoice = "auto") {
   const index = messages.findIndex((message) => message.role === "system");
   if (index < 0) return [{ role: "system", content: instruction }, ...messages];
   return messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);
+}
+
+export function withSystemContext(messages, env, hasTools = false) {
+  const customContext = typeof env.ARIX_SYSTEM_CONTEXT === "string" && env.ARIX_SYSTEM_CONTEXT.trim()
+    ? env.ARIX_SYSTEM_CONTEXT.trim()
+    : "";
+  if (customContext) return [{ role: "system", content: customContext }, ...messages];
+  const hasSystem = messages.some((message) => message.role === "system" || message.role === "developer");
+  if (hasTools || hasSystem) return messages;
+  return DEFAULT_SYSTEM_CONTEXT ? [{ role: "system", content: DEFAULT_SYSTEM_CONTEXT }, ...messages] : messages;
+}
+
+export function thinkingLevel(body, selected) {
+  if (!selected.supportsThinking) return undefined;
+  const requested = body.reasoning_effort || body.reasoning?.effort;
+  if (requested === "low" || requested === "medium" || requested === "high" || requested === "max") return requested;
+  if (requested === "xhigh") return "max";
+  if (body.thinking?.type === "enabled") return "high";
+  return body.think === true ? "high" : undefined;
+}
+
+export function resolveMaxTokens(requested, fallback = 4096) {
+  const num = Number(requested ?? fallback);
+  return Number.isFinite(num) ? Math.min(16384, Math.max(1, Math.floor(num))) : fallback;
 }

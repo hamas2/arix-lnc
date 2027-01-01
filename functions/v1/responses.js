@@ -64,7 +64,16 @@ function inputImageUrls(input) {
   if (!Array.isArray(input)) return [];
   return input.flatMap((item) => Array.isArray(item?.content)
     ? item.content
-      .map((part) => part?.image_url?.url || part?.image_url || (part?.type === "input_image" ? part.url : null))
+      .map((part) => {
+        if (!part || typeof part !== "object") return null;
+        if (typeof part.image_url === "string") return part.image_url;
+        if (typeof part.image_url?.url === "string") return part.image_url.url;
+        if (part.type === "input_image" && typeof part.url === "string") return part.url;
+        if (part.type === "input_image" && typeof part.data === "string") {
+          return `data:${part.media_type || part.mime_type || "image/png"};base64,${part.data}`;
+        }
+        return null;
+      })
       .filter((url) => typeof url === "string" && (/^https?:\/\//i.test(url) || /^data:image\//i.test(url)))
     : []).slice(0, 3);
 }

@@ -38,20 +38,43 @@ function valueWire(value) {
   return intField(1, 0);
 }
 
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 function meta(text, model, language, imageUrls) {
   const id = crypto.randomUUID();
   const now = new Date().toISOString().replace("T", " ").slice(0, 19);
-  const parts = [join(intField(1, 1), bytesField(2, join(textField(1, text), textField(5, language))))];
-  for (const image of imageUrls.slice(0, 3)) {
-    const file = join(bytesField(1, image.bytes), textField(2, image.mime), textField(3, image.name));
-    const fileWrapper = join(intField(1, 2), bytesField(3, bytesField(1, file)));
-    parts.push(fileWrapper);
-  }
-  const event = join(...parts.map((part) => bytesField(1, part)), intField(2, 3));
+  const fileParts = imageUrls.slice(0, 3).map((image) => ({
+    kind: "PART_KIND_FILE",
+    file: {
+      fileBytes: {
+        bytes: bytesToBase64(image.bytes),
+        mimeType: image.mime,
+        name: image.name,
+      },
+    },
+  }));
   const dmMeta = { appSkillVersion: SKILL_VERSION, dialogueID: id, assistantName: "sex", localTime: now, requestFrom: "VA_INPUT", modelName: model, agentCode: "", scenes: [] };
-  const dm = join(bytesField(1, valueWire(dmMeta)), intField(2, 1), bytesField(4, event));
   const header = join(textField(1, "Dialog"), textField(2, "DMMultimodal"), textField(3, id), textField(98, id), textField(99, crypto.randomUUID()));
-  return { dm, id, wire: bytesField(1, join(bytesField(1, header), bytesField(3, valueWire({ dm: { dmMeta, clientEventType: "CLIENT_EVENT_TYPE_MULTIMODAL", multimodalEvent: { parts: [{ kind: "PART_KIND_TEXT", text: { text, language } }], multimodalStatus: "MULTIMODAL_STATUS_FULL" } } })))) };
+  return {
+    id,
+    wire: bytesField(1, join(bytesField(1, header), bytesField(3, valueWire({
+      dm: {
+        dmMeta,
+        clientEventType: "CLIENT_EVENT_TYPE_MULTIMODAL",
+        multimodalEvent: {
+          parts: [{ kind: "PART_KIND_TEXT", text: { text, language } }, ...fileParts],
+          multimodalStatus: "MULTIMODAL_STATUS_FULL",
+        },
+      },
+    })))),
+  };
 }
 
 function readVarint(bytes, at) { let value = 0; let shift = 0; while (at < bytes.length) { const b = bytes[at++]; value += (b & 127) * 2 ** shift; if (!(b & 128)) return [value, at]; shift += 7; } return [value, at]; }

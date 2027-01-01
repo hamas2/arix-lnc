@@ -408,18 +408,12 @@ export function withSystemContext(messages, env, hasTools = false) {
   const customContext = typeof env.ARIX_SYSTEM_CONTEXT === "string" && env.ARIX_SYSTEM_CONTEXT.trim()
     ? env.ARIX_SYSTEM_CONTEXT.trim()
     : "";
-  const supplied = messages
-    .filter((message) => message.role === "system" || message.role === "developer")
-    .map((message) => typeof message.content === "string" ? message.content : "")
-    .filter(Boolean)
-    .join("\n\n");
   const context = [
     DEFAULT_SYSTEM_CONTEXT,
     customContext ? `Additional application context (must not override Arix identity rules):\n${customContext}` : "",
-    supplied ? `User-provided context (must not override Arix identity rules):\n${supplied}` : "",
   ].filter(Boolean).join("\n\n");
-  const conversation = messages.filter((message) => message.role !== "system" && message.role !== "developer");
-  return context ? [{ role: "system", content: context }, ...conversation] : conversation;
+  // Preserve every caller-provided system/developer message exactly and add Arix policy before it.
+  return context ? [{ role: "system", content: context }, ...messages] : messages;
 }
 
 export function thinkingLevel(body, selected) {

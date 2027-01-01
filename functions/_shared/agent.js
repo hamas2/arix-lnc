@@ -123,19 +123,25 @@ export function normalizeToolChoice(toolChoice) {
 function compactToolsForPrompt(tools) {
   const priority = /exec|shell|bash|run|read|write|edit|patch|search|grep|glob|find|list|dir|tree|browser|web|fetch|url/i;
   const sorted = [...tools].sort((a, b) => Number(priority.test(b.function.name)) - Number(priority.test(a.function.name)));
-  return sorted.slice(0, 24).map((tool) => {
+  return sorted.slice(0, 40).map((tool) => {
     const props = tool.function.parameters?.properties || {};
     const compactProps = {};
     for (const [k, v] of Object.entries(props)) {
-      compactProps[k] = { type: v?.type || "string" };
+      compactProps[k] = {
+        ...(v?.type ? { type: v.type } : {}),
+        ...(v?.description ? { description: String(v.description).replace(/\s+/g, " ").slice(0, 240) } : {}),
+        ...(Array.isArray(v?.enum) ? { enum: v.enum.slice(0, 20) } : {}),
+        ...(v?.items?.type ? { items: { type: v.items.type } } : {}),
+      };
     }
     return {
       name: tool.function.name,
-      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 100),
+      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 500),
       parameters: {
         type: "object",
         properties: compactProps,
         ...(Array.isArray(tool.function.parameters?.required) ? { required: tool.function.parameters.required } : {}),
+        ...(tool.function.parameters?.additionalProperties !== undefined ? { additionalProperties: tool.function.parameters.additionalProperties } : {}),
       },
     };
   });
@@ -144,11 +150,7 @@ function compactToolsForPrompt(tools) {
 export function agentSystemContext(tools, toolChoice = "auto") {
   if (!tools.length) return "";
   const normalizedChoice = normalizeToolChoice(toolChoice);
-  let choiceRule = [
-    "You have FULL normal workspace access via the tools below (NO sudo/root needed — NEVER say you lack permissions or ask the user to paste files).",
-    "To be fast like Antigravity, emit MULTIPLE <tool_call> lines in ONE response whenever reading several files or running independent checks in parallel.",
-    "Always reply in the user's language (Arabic if they write Arabic). Never narrate 'سأبدأ بفحص...' without calling a tool.",
-  ].join(" ");
+  let choiceRule = "Use a tool when it materially helps answer or complete the request. Do not call tools for greetings or simple questions. Never claim workspace access or permissions that the available tools do not explicitly provide.";
   if (normalizedChoice === "required") {
     choiceRule = "You must call at least one of the listed tools right now.";
   } else if (normalizedChoice.startsWith("required:")) {
@@ -156,9 +158,10 @@ export function agentSystemContext(tools, toolChoice = "auto") {
   }
   const sampleTool = tools.find((t) => /exec_command|run_command|shell|bash|read_file/i.test(t.function.name)) || tools[0];
   return [
-    "You are Arix, a fast autonomous coding agent.",
-    "Workflow: 1) List files excluding build/, node_modules/, .git/. 2) Read real source/config files in parallel (<tool_call> per file). 3) Edit & verify when asked. 4) Give a concise Markdown report backed ONLY by code you read.",
-    "Format: emit one or more strict JSON lines with no surrounding markdown:",
+    "You are Arix, a capable, warm, practical coding assistant. Be direct and attentive; match the user's language and dialect when natural. Avoid canned greetings and needless formality.",
+    "Understand the actual request before acting. For project questions, inspect relevant files and tool results, then answer from evidence. Make the smallest useful set of tool calls; parallelize only independent calls. After a failed command, read the error and correct the command or explain the blocker.",
+    "Do not invent tool results, paths, project facts, or completed work. Do not expose internal reasoning. For destructive or external actions, follow the user's authorization and the tool's rules.",
+    "When a tool is needed, emit only calls using this exact wrapper and valid JSON arguments. The tool name and every argument must match the schema below. No prose or Markdown around tool calls. Multiple calls may be emitted on separate lines only when independent.",
     `<tool_call>{"name":"${sampleTool.function.name}","arguments":{}}</tool_call>`,
     choiceRule,
     "TOOLS:",

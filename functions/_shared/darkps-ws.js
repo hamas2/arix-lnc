@@ -134,48 +134,94 @@ export async function requestDarkPsWs(messages, model, imageUrls = [], env = {})
   });
 }
 
+function toBytes(data) {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return null;
+}
+
 /**
- * Opens the DarkPs WebSocket for the given model and wraps it as a standard SSE Response
- * emitting `data: {"text":"..."}\n\n` and `data: {"done":true}\n\n` so streamDarkPsSmart
- * and collectDarkPs work identically with real per-model routing and tool calling.
+ * Opens the DarkPs WebSocket for the given model and waits for the FIRST text chunk
+ * before resolving as a standard SSE Response. If the WS closes, errors, or times out
+ * before producing text, this rejects so callers cleanly fall back to HTTP DarkPs/Ollama.
  */
 export async function requestDarkPsWsStream(messages, model, imageUrls = [], env = {}) {
   const ws = await connectDarkPsWs(messages, model, imageUrls, env);
   const encoder = new TextEncoder();
   const marker = new TextEncoder().encode("DMDialogueStatus");
-  const body = new ReadableStream({
-    start(controller) {
-      let closed = false;
-      let gotText = false;
-      const finish = () => {
-        if (closed) return;
-        closed = true;
-        clearTimeout(timer);
-        try { ws.close(); } catch {}
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true })}\n\n`));
-          controller.close();
-        } catch {}
-      };
-      const timer = setTimeout(finish, 24_000);
-      ws.addEventListener("message", (event) => {
-        try {
-          if (closed || !(event.data instanceof ArrayBuffer)) return;
-          const bytes = new Uint8Array(event.data);
-          const textPart = extractText(bytes);
-          if (textPart) {
-            gotText = true;
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: textPart })}\n\n`));
-          }
-          if (containsMarker(bytes, marker) && gotText) finish();
-        } catch {}
-      });
-      ws.addEventListener("close", finish);
-      ws.addEventListener("error", finish);
-    },
-    cancel() {
+
+  return await new Promise((resolve, reject) => {
+    let started = false;
+    let closed = false;
+    let controllerRef = null;
+
+    const closeAll = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(firstTimer);
+      clearTimeout(totalTimer);
       try { ws.close(); } catch {}
-    },
+      if (controllerRef) {
+        try {
+          controllerRef.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true })}\n\n`));
+          controllerRef.close();
+        } catch {}
+      }
+    };
+
+    const failBeforeStart = (reason) => {
+      if (started || closed) return;
+      closed = true;
+      clearTimeout(firstTimer);
+      clearTimeout(totalTimer);
+      try { ws.close(); } catch {}
+      reject(new Error(reason));
+    };
+
+    const firstTimer = setTimeout(() => failBeforeStart("darkps_ws_first_token_timeout"), 8_000);
+    const totalTimer = setTimeout(closeAll, 24_000);
+
+    const startStream = (firstText) => {
+      started = true;
+      clearTimeout(firstTimer);
+      const body = new ReadableStream({
+        start(controller) {
+          controllerRef = controller;
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: firstText })}\n\n`));
+          if (closed) {
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true })}\n\n`));
+              controller.close();
+            } catch {}
+          }
+        },
+        cancel() {
+          closeAll();
+        },
+      });
+      resolve(new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8" } }));
+    };
+
+    ws.addEventListener("message", (event) => {
+      try {
+        if (closed) return;
+        const bytes = toBytes(event.data);
+        if (!bytes) return;
+        const textPart = extractText(bytes);
+        if (textPart) {
+          if (!started) startStream(textPart);
+          else if (controllerRef) controllerRef.enqueue(encoder.encode(`data: ${JSON.stringify({ text: textPart })}\n\n`));
+        }
+        if (containsMarker(bytes, marker) && started) closeAll();
+      } catch {}
+    });
+    ws.addEventListener("close", () => {
+      if (!started) failBeforeStart("darkps_ws_closed");
+      else closeAll();
+    });
+    ws.addEventListener("error", () => {
+      if (!started) failBeforeStart("darkps_ws_error");
+      else closeAll();
+    });
   });
-  return new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8" } });
 }

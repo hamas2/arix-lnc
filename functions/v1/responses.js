@@ -169,7 +169,7 @@ export async function onRequestPost({ request, env }) {
   const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
   const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
   const responseCreated = Math.floor(Date.now() / 1000);
-  if (!tools.length && selected.darkPsModel) {
+  if (!tools.length && selected.darkPsModel && body.stream !== true) {
     try {
       const content = await requestDarkPsWs(agentMessagesWithTools, selected.darkPsModel, inputImageUrls(body.input), env);
       if (content) return withCors(json({ id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] }], output_text: content, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }));

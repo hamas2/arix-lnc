@@ -258,7 +258,23 @@ export async function onRequestPost({ request, env }) {
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const internalMessages = toMessages(body);
   if (hasIdentityOverride(internalMessages)) {
-    return withCors(apiError("أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.", 400, "identity_override"));
+    const refusal = "أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.";
+    const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
+    const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
+    const created = Math.floor(Date.now() / 1000);
+    if (body.stream === true) {
+      return emitResponsesSse({ responseId, messageId, responseCreated: created, model: selected.id, content: refusal, toolCalls: [], usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } });
+    }
+    return withCors(json({
+      id: responseId,
+      object: "response",
+      created_at: created,
+      status: "completed",
+      model: selected.id,
+      output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: refusal }] }],
+      output_text: refusal,
+      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    }));
   }
   const messages = withSystemContext(internalMessages, env, tools.length > 0, selected);
   if (!messages.length || messages.some((message) => message.content.length > 800_000)) {

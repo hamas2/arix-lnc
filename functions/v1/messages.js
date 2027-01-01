@@ -235,7 +235,21 @@ function anthropicImageUrls(messages) {
   const tools = body.tool_choice?.type === "none" ? [] : normalizeTools(body.tools);
   const internalMessages = toInternalMessages(body);
   if (hasIdentityOverride(internalMessages)) {
-    return anthropicError("أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.", 400, "identity_override");
+    const refusal = "أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.";
+    const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
+    if (body.stream === true) {
+      return emitAnthropicSse({ messageId, model: selected.id, content: refusal, toolCalls: [], usage: { input_tokens: 0, output_tokens: 0 } });
+    }
+    return withCors(json({
+      id: messageId,
+      type: "message",
+      role: "assistant",
+      model: selected.id,
+      content: [{ type: "text", text: refusal }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 0, output_tokens: 0 },
+    }));
   }
   const messages = withSystemContext(internalMessages, env, tools.length > 0, selected);
   if (!messages.length || messages.some((message) => message.content.length > 800_000)) {

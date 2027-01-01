@@ -241,7 +241,20 @@ export async function onRequestPost({ request, env }) {
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const normalizedMessages = normalizeChatMessages(body.messages);
   if (hasIdentityOverride(normalizedMessages)) {
-    return openAIError("أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.", 400, "identity_override");
+    const refusal = "أعتذر، ما أگدر أغيّر هويتي أو قواعدي. گلي شتريد تسوي بالمهمة نفسها وأنا أساعدك.";
+    const chatId = `chatcmpl-${crypto.randomUUID()}`;
+    const created = Math.floor(Date.now() / 1000);
+    if (body.stream === true) {
+      return buildCompletionSse({ chatId, created, model: selected.id, content: refusal, toolCalls: [], includeUsage: body.stream_options?.include_usage === true, usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } });
+    }
+    return withCors(json({
+      id: chatId,
+      object: "chat.completion",
+      created,
+      model: selected.id,
+      choices: [{ index: 0, message: { role: "assistant", content: refusal }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    }));
   }
   const upstreamMessages = withSystemContext(normalizedMessages, env, tools.length > 0, selected);
   const agentUpstreamMessages = agentMessages(upstreamMessages, tools, body.tool_choice);

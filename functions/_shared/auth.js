@@ -1,11 +1,54 @@
 const encoder = new TextEncoder();
-const COOKIE_NAME = "arix_admin";
-const SESSION_SECONDS = 8 * 60 * 60;
+const COOKIE_NAME = "arix_session";
+const SESSION_SECONDS = 7 * 24 * 60 * 60;
+
+let schemaReadyPromise = null;
+
+export async function ensureAuthSchema(db) {
+  if (!db) return;
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = (async () => {
+      await db.prepare(`CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`).run();
+      await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)").run();
+      try {
+        await db.prepare("ALTER TABLE api_keys ADD COLUMN user_id TEXT").run();
+      } catch {
+        /* Column user_id already exists. */
+      }
+      await db.prepare("CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id, revoked_at)").run();
+    })().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+  return schemaReadyPromise;
+}
 
 function toBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(str) {
+  const padded = str.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (str.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
 async function sign(value, secret) {
@@ -24,6 +67,33 @@ export function randomToken(bytes = 32) {
   return toBase64Url(value);
 }
 
+export async function hashPassword(password) {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMaterial = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+    keyMaterial,
+    256,
+  );
+  return `pbkdf2$100000$${toBase64Url(salt)}$${toBase64Url(new Uint8Array(derived))}`;
+}
+
+export async function verifyPassword(password, stored) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isFinite(iterations) || iterations < 10_000) return false;
+  const salt = fromBase64Url(parts[2]);
+  const keyMaterial = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+    keyMaterial,
+    256,
+  );
+  return timingSafeEqual(toBase64Url(new Uint8Array(derived)), parts[3]);
+}
+
 function parseCookies(header = "") {
   return Object.fromEntries(header.split(";").map((part) => {
     const i = part.indexOf("=");
@@ -31,9 +101,10 @@ function parseCookies(header = "") {
   }).filter(([key]) => key));
 }
 
-export async function createSessionCookie(env, request) {
+export async function createUserSessionCookie(userId, env, request) {
   const expiry = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
-  const value = `${expiry}.${await sign(String(expiry), env.SESSION_SECRET)}`;
+  const payload = `${userId}.${expiry}`;
+  const value = `${payload}.${await sign(payload, env.SESSION_SECRET)}`;
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
   return `${COOKIE_NAME}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`;
 }
@@ -43,15 +114,19 @@ export function clearSessionCookie(request) {
   return `${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`;
 }
 
-export async function isAdmin(request, env) {
-  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) return false;
+export async function getSessionUser(request, env) {
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32 || !env.DB) return null;
   const value = parseCookies(request.headers.get("cookie"))[COOKIE_NAME];
-  if (!value) return false;
-  const [expiryText, signature, extra] = value.split(".");
+  if (!value) return null;
+  const parts = value.split(".");
+  if (parts.length !== 3) return null;
+  const [userId, expiryText, signature] = parts;
   const expiry = Number(expiryText);
-  if (!signature || extra || !Number.isSafeInteger(expiry) || expiry < Date.now() / 1000) return false;
-  const expected = await sign(String(expiry), env.SESSION_SECRET);
-  return signature === expected;
+  if (!userId || !signature || !Number.isSafeInteger(expiry) || expiry < Date.now() / 1000) return null;
+  const expected = await sign(`${userId}.${expiry}`, env.SESSION_SECRET);
+  if (!timingSafeEqual(signature, expected)) return null;
+  await ensureAuthSchema(env.DB);
+  return await env.DB.prepare("SELECT id, name, email, created_at FROM users WHERE id = ?").bind(userId).first();
 }
 
 export function isSameOriginMutation(request) {

@@ -105,9 +105,9 @@ export async function onRequestPost({ request, env }) {
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return openAIError("temperature must be between 0 and 2.", 400, "invalid_request_error");
   const upstreamUrl = `${UPSTREAMS[selected.host]}/api/chat`;
   const upstreamMessages = withSystemContext(body.messages, env);
-  const tools = normalizeTools(body.tools);
+  const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   if (Array.isArray(body.tools) && body.tools.length && !tools.length) return openAIError("tools must contain valid function definitions.", 400, "invalid_request_error");
-  const agentUpstreamMessages = agentMessages(upstreamMessages, tools);
+  const agentUpstreamMessages = agentMessages(upstreamMessages, tools, body.tool_choice);
   const think = thinkingLevel(body, selected);
   const chatId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);

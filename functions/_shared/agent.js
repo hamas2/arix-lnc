@@ -12,13 +12,13 @@ export function normalizeTools(tools) {
   }));
 }
 
-export function agentSystemContext(tools) {
+export function agentSystemContext(tools, toolChoice = "auto") {
   if (!tools.length) return "";
   return [
     "You are connected to an agent runtime with tools.",
     "When a tool is needed, respond with exactly one line in this format and no markdown:",
     "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>",
-    "Only call a tool listed below. Arguments must be a JSON object matching its schema. If no tool is needed, answer normally.",
+    toolChoice === "required" ? "You must call one of the listed tools before answering." : "Only call a tool listed below. Arguments must be a JSON object matching its schema. If no tool is needed, answer normally.",
     "AVAILABLE TOOLS:",
     JSON.stringify(tools),
   ].join("\n");
@@ -57,9 +57,9 @@ export function cleanToolText(text, calls) {
   return text.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").replace(/```(?:json)?[\s\S]*?```/gi, "").trim() || null;
 }
 
-export function agentMessages(messages, tools) {
+export function agentMessages(messages, tools, toolChoice = "auto") {
   if (!tools.length) return messages;
-  const instruction = agentSystemContext(tools);
+  const instruction = agentSystemContext(tools, toolChoice);
   const index = messages.findIndex((message) => message.role === "system");
   if (index < 0) return [{ role: "system", content: instruction }, ...messages];
   return messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);

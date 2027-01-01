@@ -161,9 +161,9 @@ export async function onRequestPost({ request, env }) {
   const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return withCors(apiError("temperature must be between 0 and 2.", 400, "invalid_request_error"));
   const responseTools = Array.isArray(body.tools) ? body.tools.map((tool) => tool?.type === "function" && !tool.function ? { type: "function", function: tool } : tool) : body.tools;
-  const tools = normalizeTools(responseTools);
+  const tools = body.tool_choice === "none" ? [] : normalizeTools(responseTools);
   if (Array.isArray(body.tools) && body.tools.length && !tools.length) return withCors(apiError("tools must contain valid function definitions.", 400, "invalid_request_error"));
-  const agentMessagesWithTools = agentMessages(messages, tools);
+  const agentMessagesWithTools = agentMessages(messages, tools, body.tool_choice);
 
   const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
   const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;

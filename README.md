@@ -17,10 +17,10 @@
 ## إعداد Cloudflare Pages
 
 1. أنشئ قاعدة D1 باسم `arix-lnc`.
-2. نفّذ ملف `migrations/0001_init.sql` على القاعدة.
+2. نفّذ ملف `migrations/0001_init.sql` على القاعدة من D1 Console أو Wrangler.
 3. أنشئ Pages project من مستودع GitHub هذا.
 4. اجعل مجلد النشر `public`، ولا تضع build command للمشروع الثابت.
-5. أضف D1 binding باسم `DB` إلى المشروع.
+5. أضف D1 binding باسم `DB` إلى المشروع من Settings → Bindings.
 6. أضف Secrets باسم:
 
    - `ADMIN_PASSWORD`: كلمة مرور طويلة وفريدة للوحة الإدارة.

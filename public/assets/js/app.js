@@ -231,8 +231,13 @@ claude`,
     await loadKeys();
   };
 
-  // Restore session on load
+  // Restore session on load & handle OAuth errors
   (async () => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("auth_error")) {
+      setError("تعذر إتمام تسجيل الدخول عبر GitHub. حاول مرة أخرى.");
+      window.history.replaceState({}, "", `${window.location.pathname}#keys`);
+    }
     try {
       const me = await api("/api/auth/me", { headers: {} });
       if (me.authenticated && me.user) {

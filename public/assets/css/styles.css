@@ -526,6 +526,27 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
 .dashboard-head h3 { margin: 4px 0 0; font-size: 1.2rem; }
 .dash-lock { color: var(--gold); font-size: 1.3rem; }
 
+.github-btn {
+  border-color: var(--border);
+  background: var(--pure-black);
+  color: var(--text);
+}
+.github-btn:hover { border-color: var(--gold); color: var(--gold); }
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: .74rem;
+}
+.auth-divider::before, .auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
 .auth-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;

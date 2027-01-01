@@ -131,7 +131,7 @@ export function agentSystemContext(tools, toolChoice = "auto") {
   }
   return [
     "You are connected to an agent runtime with tools (files, terminal, browser, search, etc.).",
-    "When a tool is needed, respond with one or more lines in this exact format and no surrounding markdown:",
+    "When a tool is needed, respond with one or more lines in this exact format using strict valid JSON (double quotes on all keys and string values) and no surrounding markdown:",
     "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>",
     choiceRule,
     "AVAILABLE TOOLS:",
@@ -141,9 +141,77 @@ export function agentSystemContext(tools, toolChoice = "auto") {
 
 function declaredToolNames(tools) { return new Set(tools.map((tool) => tool.function.name)); }
 
-function tryPushCalls(raw, names, calls) {
+function coerceArgValue(rawVal, schemaType) {
+  let val = rawVal.trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1).trim();
+  }
+  if (schemaType === "integer" || schemaType === "number") {
+    const num = Number(val);
+    if (Number.isFinite(num)) return num;
+  }
+  if (schemaType === "boolean") {
+    if (val === "true") return true;
+    if (val === "false") return false;
+  }
+  if (schemaType === "array" || schemaType === "object") {
+    try { return JSON.parse(rawVal.trim()); } catch { /* fall through */ }
+  }
+  return val;
+}
+
+function repairToolCall(raw, tools) {
+  const cleaned = raw.replace(/,\s*([}\]])/g, "$1").trim();
+  const nameMatch = /"?name"?\s*:\s*"?([A-Za-z0-9_.-]+)/i.exec(cleaned);
+  if (!nameMatch) return null;
+  const tool = tools.find((t) => t.function.name === nameMatch[1]);
+  if (!tool) return null;
+
+  const argsStart = cleaned.search(/"?(?:arguments|input)"?\s*:\s*\{/i);
+  if (argsStart < 0) return { name: tool.function.name, arguments: {} };
+  const braceStart = cleaned.indexOf("{", argsStart);
+  const braceEnd = cleaned.lastIndexOf("}");
+  const inner = braceEnd > braceStart ? cleaned.slice(braceStart + 1, braceEnd) : cleaned.slice(braceStart + 1);
+  const innerTrimmed = inner.replace(/}+$/, "").trim();
+  if (!innerTrimmed) return { name: tool.function.name, arguments: {} };
+
+  try {
+    const parsed = JSON.parse(`{${innerTrimmed}}`);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { name: tool.function.name, arguments: parsed };
+    }
+  } catch { /* Fall back to schema-guided key extraction */ }
+
+  const props = tool.function.parameters?.properties || {};
+  const knownKeys = Object.keys(props);
+  if (!knownKeys.length) return { name: tool.function.name, arguments: {} };
+
+  const escaped = knownKeys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const keyRegex = new RegExp(`(?:^|,)\\s*"?(${escaped})"?\\s*:`, "g");
+  const matches = [];
+  let m;
+  while ((m = keyRegex.exec(innerTrimmed)) !== null) {
+    matches.push({ key: m[1], matchStart: m.index, valueStart: m.index + m[0].length });
+  }
+  if (!matches.length) return null;
+
+  const args = {};
+  for (let i = 0; i < matches.length; i++) {
+    const curr = matches[i];
+    const next = matches[i + 1];
+    const rawVal = innerTrimmed.slice(curr.valueStart, next ? next.matchStart : innerTrimmed.length);
+    args[curr.key] = coerceArgValue(rawVal, props[curr.key]?.type);
+  }
+  return { name: tool.function.name, arguments: args };
+}
+
+function tryPushCalls(raw, names, calls, tools = []) {
   let value;
-  try { value = JSON.parse(raw); } catch { return; }
+  try { value = JSON.parse(raw); } catch {
+    const repaired = repairToolCall(raw, tools);
+    if (!repaired) return;
+    value = repaired;
+  }
   const list = Array.isArray(value) ? value : value?.tool_calls || [value];
   for (const item of list) {
     if (calls.length >= 16) break;
@@ -169,19 +237,19 @@ export function parseToolCalls(text, tools) {
   const calls = [];
   const patterns = [
     /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi,
-    /```(?:json)?\s*([\s\S]*?"(?:name|function)"[\s\S]*?)\s*```/gi,
+    /```(?:json)?\s*([\s\S]*?"?(?:name|function)"?\s*:[\s\S]*?)\s*```/gi,
   ];
   for (const pattern of patterns) {
     let match;
     while ((match = pattern.exec(text)) && calls.length < 16) {
-      tryPushCalls(match[1], names, calls);
+      tryPushCalls(match[1], names, calls, tools);
     }
     if (calls.length) break;
   }
   if (!calls.length) {
     const trimmed = text.trim();
     if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-      tryPushCalls(trimmed, names, calls);
+      tryPushCalls(trimmed, names, calls, tools);
     }
   }
   return calls;

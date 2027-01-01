@@ -13,6 +13,7 @@ import {
   withSystemContext,
 } from "../_shared/agent.js";
 import { requestDarkPsWsStream } from "../_shared/darkps-ws.js";
+import { callOllamaNative } from "../_shared/ollama.js";
 
 function textFromContent(content) {
   if (typeof content === "string") return content;
@@ -262,6 +263,61 @@ export async function onRequestPost({ request, env }) {
   const responseCreated = Math.floor(Date.now() / 1000);
   const imageUrls = inputImageUrls(body.input);
 
+  const think = thinkingLevel(body, selected);
+  const ollamaUrl = `${UPSTREAMS[selected.host]}/api/chat`;
+  if (tools.length && selected.nativeTools && env.OLLAMA_TOOLS_FIRST !== "false") {
+    try {
+      const nativeRes = await callOllamaNative({
+        upstreamUrl: ollamaUrl,
+        model: selected.source,
+        messages,
+        tools,
+        think,
+        numPredict,
+        temperature,
+        keepAlive: -1,
+        timeoutMs: 60_000,
+      });
+      const resolvedCalls = nativeRes.toolCalls.length ? nativeRes.toolCalls : parseToolCalls(nativeRes.content, tools);
+      const usage = { input_tokens: nativeRes.promptTokens, output_tokens: nativeRes.outputTokens, total_tokens: nativeRes.totalTokens };
+      if (resolvedCalls.length || nativeRes.content) {
+        if (body.stream === true) {
+          const cleaned = resolvedCalls.length ? (cleanToolText(nativeRes.content, resolvedCalls) || "") : nativeRes.content;
+          return emitResponsesSse({ responseId, messageId, responseCreated, model: selected.id, content: cleaned, toolCalls: resolvedCalls, usage });
+        }
+        if (resolvedCalls.length) {
+          return withCors(json({
+            id: responseId,
+            object: "response",
+            created_at: responseCreated,
+            status: "completed",
+            model: selected.id,
+            output: resolvedCalls.map((call) => ({
+              id: call.id,
+              type: "function_call",
+              status: "completed",
+              call_id: call.id,
+              name: call.function.name,
+              arguments: call.function.arguments,
+            })),
+            output_text: "",
+            usage,
+          }));
+        }
+        return withCors(json({
+          id: responseId,
+          object: "response",
+          created_at: responseCreated,
+          status: "completed",
+          model: selected.id,
+          output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: nativeRes.content }] }],
+          output_text: nativeRes.content,
+          usage,
+        }));
+      }
+    } catch { /* Fall back to DarkPs if Ollama is unavailable or busy */ }
+  }
+
   if (env.DARKPS_ENABLED !== "false") {
     try {
       let darkResponse;
@@ -410,21 +466,21 @@ export async function onRequestPost({ request, env }) {
   }
 
   let upstream;
-  const think = thinkingLevel(body, selected);
   const shouldStreamUpstream = body.stream === true && tools.length === 0;
   try {
-    upstream = await fetch(`${UPSTREAMS[selected.host]}/api/chat`, {
+    upstream = await fetch(ollamaUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: selected.source,
-        messages: agentMessagesWithTools,
+        messages: tools.length ? messages : agentMessagesWithTools,
         stream: shouldStreamUpstream,
+        ...(tools.length ? { tools } : {}),
         ...(think ? { think } : {}),
-        keep_alive: "15m",
+        keep_alive: -1,
         options: { num_predict: numPredict, temperature },
       }),
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(60_000),
     });
   } catch {
     return withCors(apiError("The selected upstream model is unavailable right now.", 502, "upstream_unavailable"));

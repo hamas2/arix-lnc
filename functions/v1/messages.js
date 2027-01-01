@@ -14,6 +14,7 @@ import {
   withSystemContext,
 } from "../_shared/agent.js";
 import { requestDarkPsWsStream } from "../_shared/darkps-ws.js";
+import { callOllamaNative } from "../_shared/ollama.js";
 
 function anthropicError(message, status, type = "invalid_request_error") {
   return withCors(json({ type: "error", error: { type, message } }, status));
@@ -244,6 +245,41 @@ function anthropicImageUrls(messages) {
   const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
   const imageUrls = anthropicImageUrls(body.messages);
 
+  const think = thinkingLevel(body, selected);
+  const ollamaUrl = `${UPSTREAMS[selected.host]}/api/chat`;
+  if (tools.length && selected.nativeTools && env.OLLAMA_TOOLS_FIRST !== "false") {
+    try {
+      const nativeRes = await callOllamaNative({
+        upstreamUrl: ollamaUrl,
+        model: selected.source,
+        messages,
+        tools,
+        think,
+        numPredict,
+        temperature,
+        keepAlive: -1,
+        timeoutMs: 60_000,
+      });
+      const resolvedCalls = nativeRes.toolCalls.length ? nativeRes.toolCalls : parseToolCalls(nativeRes.content, tools);
+      const usage = { input_tokens: nativeRes.promptTokens, output_tokens: nativeRes.outputTokens };
+      if (resolvedCalls.length || nativeRes.content) {
+        if (body.stream === true) {
+          return emitAnthropicSse({ messageId, model: selected.id, content: nativeRes.content, toolCalls: resolvedCalls, usage });
+        }
+        return withCors(json({
+          id: messageId,
+          type: "message",
+          role: "assistant",
+          model: selected.id,
+          content: buildContentBlocks(nativeRes.content, resolvedCalls),
+          stop_reason: resolvedCalls.length ? "tool_use" : "end_turn",
+          stop_sequence: null,
+          usage,
+        }));
+      }
+    } catch { /* Fall back to DarkPs if Ollama is unavailable or busy */ }
+  }
+
   if (env.DARKPS_ENABLED !== "false") {
     try {
       let darkResponse;
@@ -339,21 +375,21 @@ function anthropicImageUrls(messages) {
   }
 
   let upstream;
-  const think = thinkingLevel(body, selected);
   const shouldStreamUpstream = body.stream === true && tools.length === 0;
   try {
-    upstream = await fetch(`${UPSTREAMS[selected.host]}/api/chat`, {
+    upstream = await fetch(ollamaUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: selected.source,
-        messages: agentMessagesWithTools,
+        messages: tools.length ? messages : agentMessagesWithTools,
         stream: shouldStreamUpstream,
+        ...(tools.length ? { tools } : {}),
         ...(think ? { think } : {}),
-        keep_alive: "15m",
+        keep_alive: -1,
         options: { num_predict: numPredict, temperature },
       }),
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(60_000),
     });
   } catch {
     return anthropicError("The selected upstream model is unavailable right now.", 502, "api_error");

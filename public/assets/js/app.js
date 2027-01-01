@@ -232,6 +232,16 @@ claude`,
     await loadKeys();
   };
 
+  const SESSION_REASON_MESSAGES = {
+    no_cookie: "تم استلام الحساب من GitHub لكن المتصفح لم يحفظ كوكي الجلسة (arix_session). عطّل مانع الكوكيز أو جرّب متصفحاً آخر.",
+    expired: "انتهت صلاحية جلسة الدخول. أعد المحاولة.",
+    bad_signature: "تعذر التحقق من توقيع الجلسة. تأكد أن SESSION_SECRET في Cloudflare لم يتغير ثم أعد المحاولة.",
+    bad_format: "كوكي الجلسة تالف. امسح كوكيز الموقع وأعد المحاولة.",
+    user_not_found: "الجلسة صحيحة لكن الحساب غير موجود في قاعدة البيانات.",
+    db_error: "تعذر قراءة الحساب من قاعدة البيانات.",
+    server_not_configured: "إعداد الجلسات أو قاعدة البيانات غير مكتمل على الخادم.",
+  };
+
   // Restore session on load & handle OAuth errors
   (async () => {
     const params = new URLSearchParams(window.location.search);
@@ -245,10 +255,19 @@ claude`,
       if (me.authenticated && me.user) {
         setError("");
         await enterDashboard(me);
+        return;
+      }
+      if (authError) return;
+      if (me.last_auth && me.last_auth !== "ok") {
+        setError(AUTH_ERROR_MESSAGES[me.last_auth] || AUTH_ERROR_MESSAGES.oauth_failed);
+      } else if (me.last_auth === "ok") {
+        setError(SESSION_REASON_MESSAGES[me.session] || `تعذر التحقق من الجلسة بعد الدخول (${me.session || "unknown"}). أعد المحاولة.`);
       } else if (me.github_enabled === false) {
         setError("تسجيل الدخول عبر GitHub غير مفعّل حالياً على الخادم.");
       }
-    } catch { /* stay on GitHub gate */ }
+    } catch (error) {
+      setError(`تعذر الاتصال بالخادم للتحقق من الجلسة: ${error?.message || "خطأ غير معروف"}`);
+    }
   })();
 
   $("#logout-button")?.addEventListener("click", async () => {

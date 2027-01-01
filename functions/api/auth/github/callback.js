@@ -15,19 +15,29 @@ function parseCookies(header = "") {
   }).filter(([key]) => key));
 }
 
-const backToGate = (code) => new Response(null, {
+const AUTH_STATUS_COOKIE = "arix_auth_status";
+
+const statusCookie = (code, secure) =>
+  `${AUTH_STATUS_COOKIE}=${encodeURIComponent(code)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=300${secure}`;
+
+const backToGate = (code, secure) => new Response(null, {
   status: 302,
-  headers: { location: `/?auth_error=${encodeURIComponent(code)}#keys`, "cache-control": "no-store" },
+  headers: {
+    location: `/?auth_error=${encodeURIComponent(code)}#keys`,
+    "set-cookie": statusCookie(code, secure),
+    "cache-control": "no-store",
+  },
 });
 
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
+  const secure = url.protocol === "https:" ? "; Secure" : "";
   const code = url.searchParams.get("code") || "";
   const state = url.searchParams.get("state") || "";
   const cookies = parseCookies(request.headers.get("cookie") || "");
   const expectedState = cookies.arix_oauth_state || "";
 
-  if (!code || !state || !expectedState || state !== expectedState) return backToGate("oauth_state");
+  if (!code || !state || !expectedState || state !== expectedState) return backToGate("oauth_state", secure);
 
   const clientId = clean(env.GITHUB_CLIENT_ID);
   const clientSecret = clean(env.GITHUB_CLIENT_SECRET);
@@ -50,7 +60,7 @@ export async function onRequestGet({ request, env }) {
     const tokenData = await tokenResp.json().catch(() => ({}));
     const accessToken = tokenData.access_token;
     if (!accessToken) {
-      return backToGate(tokenData.error === "incorrect_client_credentials" ? "oauth_credentials" : "oauth_token");
+      return backToGate(tokenData.error === "incorrect_client_credentials" ? "oauth_credentials" : "oauth_token", secure);
     }
 
     const ghHeaders = {
@@ -59,7 +69,7 @@ export async function onRequestGet({ request, env }) {
       "user-agent": "arix-gateway",
     };
     const userResp = await fetch("https://api.github.com/user", { headers: ghHeaders });
-    if (!userResp.ok) return backToGate("oauth_user");
+    if (!userResp.ok) return backToGate("oauth_user", secure);
     const ghUser = await userResp.json();
 
     let email = typeof ghUser.email === "string" ? ghUser.email.trim().toLowerCase() : "";
@@ -107,24 +117,24 @@ export async function onRequestGet({ request, env }) {
       } catch { /* ignore */ }
       if (!user) {
         console.error("github_callback_db_error", dbError);
-        return backToGate("db");
+        return backToGate("db", secure);
       }
       newRawKey = "";
     }
 
-    const secure = url.protocol === "https:" ? "; Secure" : "";
     const headers = new Headers({
       location: "/#keys",
       "cache-control": "no-store",
     });
     headers.append("set-cookie", await createUserSessionCookie(user.id, env, request));
     headers.append("set-cookie", `arix_oauth_state=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`);
+    headers.append("set-cookie", statusCookie("ok", secure));
     if (newRawKey) {
       headers.append("set-cookie", `arix_new_key=${encodeURIComponent(newRawKey)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=120${secure}`);
     }
     return new Response(null, { status: 302, headers });
   } catch (error) {
     console.error("github_callback_error", error);
-    return backToGate("oauth_failed");
+    return backToGate("oauth_failed", secure);
   }
 }

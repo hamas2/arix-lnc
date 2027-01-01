@@ -106,27 +106,40 @@ export async function createUserSessionCookie(userId, env, request) {
   const payload = `${userId}.${expiry}`;
   const value = `${payload}.${await sign(payload, env.SESSION_SECRET)}`;
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
-  return `${COOKIE_NAME}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_SECONDS}${secure}`;
+  // SameSite=Lax keeps the cookie working after the cross-site redirect back from GitHub.
+  return `${COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_SECONDS}${secure}`;
 }
 
 export function clearSessionCookie(request) {
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
-  return `${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`;
+  return `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`;
+}
+
+export async function verifySession(request, env) {
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32 || !env.DB) return { user: null, reason: "server_not_configured" };
+  let value;
+  try { value = parseCookies(request.headers.get("cookie"))[COOKIE_NAME]; } catch { return { user: null, reason: "bad_format" }; }
+  if (!value) return { user: null, reason: "no_cookie" };
+  const parts = value.split(".");
+  if (parts.length !== 3) return { user: null, reason: "bad_format" };
+  const [userId, expiryText, signature] = parts;
+  const expiry = Number(expiryText);
+  if (!userId || !signature || !Number.isSafeInteger(expiry)) return { user: null, reason: "bad_format" };
+  if (expiry < Date.now() / 1000) return { user: null, reason: "expired" };
+  const expected = await sign(`${userId}.${expiry}`, env.SESSION_SECRET);
+  if (!timingSafeEqual(signature, expected)) return { user: null, reason: "bad_signature" };
+  try {
+    await ensureAuthSchema(env.DB);
+    const user = await env.DB.prepare("SELECT id, name, email, created_at FROM users WHERE id = ?").bind(userId).first();
+    return user ? { user, reason: "ok" } : { user: null, reason: "user_not_found" };
+  } catch (error) {
+    console.error("verify_session_db_error", error);
+    return { user: null, reason: "db_error" };
+  }
 }
 
 export async function getSessionUser(request, env) {
-  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32 || !env.DB) return null;
-  const value = parseCookies(request.headers.get("cookie"))[COOKIE_NAME];
-  if (!value) return null;
-  const parts = value.split(".");
-  if (parts.length !== 3) return null;
-  const [userId, expiryText, signature] = parts;
-  const expiry = Number(expiryText);
-  if (!userId || !signature || !Number.isSafeInteger(expiry) || expiry < Date.now() / 1000) return null;
-  const expected = await sign(`${userId}.${expiry}`, env.SESSION_SECRET);
-  if (!timingSafeEqual(signature, expected)) return null;
-  await ensureAuthSchema(env.DB);
-  return await env.DB.prepare("SELECT id, name, email, created_at FROM users WHERE id = ?").bind(userId).first();
+  return (await verifySession(request, env)).user;
 }
 
 export function isSameOriginMutation(request) {

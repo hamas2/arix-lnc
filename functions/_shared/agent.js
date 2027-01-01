@@ -172,6 +172,12 @@ function coerceArgValue(rawVal, schemaType) {
   let val = rawVal.trim();
   if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
     val = val.slice(1, -1).trim();
+  } else {
+    if (val.endsWith('"') && !val.startsWith('"') && (val.match(/"/g) || []).length === 1) {
+      val = val.slice(0, -1).trim();
+    } else if (val.startsWith('"') && !val.endsWith('"') && (val.match(/"/g) || []).length === 1) {
+      val = val.slice(1).trim();
+    }
   }
   if (schemaType === "integer" || schemaType === "number") {
     const num = Number(val);
@@ -187,12 +193,55 @@ function coerceArgValue(rawVal, schemaType) {
   return val;
 }
 
+function extractArgsBySchema(text, tool) {
+  const props = tool.function.parameters?.properties || {};
+  const knownKeys = Object.keys(props);
+  if (!knownKeys.length) return {};
+
+  const escaped = knownKeys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const keyRegex = new RegExp(`(?:^|[,{\\s])"?(${escaped})"?\\s*:`, "g");
+  const matches = [];
+  let m;
+  while ((m = keyRegex.exec(text)) !== null) {
+    matches.push({ key: m[1], matchStart: m.index, valueStart: m.index + m[0].length });
+  }
+  if (!matches.length) return null;
+
+  const args = {};
+  for (let i = 0; i < matches.length; i++) {
+    const curr = matches[i];
+    const next = matches[i + 1];
+    let rawVal = text.slice(curr.valueStart, next ? next.matchStart : text.length).trim();
+    rawVal = rawVal.replace(/[,}\s]+$/, "").trim();
+    args[curr.key] = coerceArgValue(rawVal, props[curr.key]?.type);
+  }
+  return args;
+}
+
+function inferToolFromKeys(cleaned, tools) {
+  const inner = cleaned.replace(/^\{|\}$/g, "").trim();
+  let best = null;
+  let bestScore = 0;
+  for (const tool of tools) {
+    const props = Object.keys(tool.function.parameters?.properties || {});
+    if (!props.length) continue;
+    const args = extractArgsBySchema(inner, tool);
+    if (!args) continue;
+    const score = Object.keys(args).length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { name: tool.function.name, arguments: args };
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
+
 function repairToolCall(raw, tools) {
   const cleaned = raw.replace(/,\s*([}\]])/g, "$1").trim();
   const nameMatch = /"?name"?\s*:\s*"?([A-Za-z0-9_.-]+)/i.exec(cleaned);
-  if (!nameMatch) return null;
+  if (!nameMatch) return inferToolFromKeys(cleaned, tools);
   const tool = tools.find((t) => t.function.name === nameMatch[1]);
-  if (!tool) return null;
+  if (!tool) return inferToolFromKeys(cleaned, tools);
 
   const argsStart = cleaned.search(/"?(?:arguments|input)"?\s*:\s*\{/i);
   if (argsStart < 0) return { name: tool.function.name, arguments: {} };
@@ -209,27 +258,8 @@ function repairToolCall(raw, tools) {
     }
   } catch { /* Fall back to schema-guided key extraction */ }
 
-  const props = tool.function.parameters?.properties || {};
-  const knownKeys = Object.keys(props);
-  if (!knownKeys.length) return { name: tool.function.name, arguments: {} };
-
-  const escaped = knownKeys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  const keyRegex = new RegExp(`(?:^|,)\\s*"?(${escaped})"?\\s*:`, "g");
-  const matches = [];
-  let m;
-  while ((m = keyRegex.exec(innerTrimmed)) !== null) {
-    matches.push({ key: m[1], matchStart: m.index, valueStart: m.index + m[0].length });
-  }
-  if (!matches.length) return null;
-
-  const args = {};
-  for (let i = 0; i < matches.length; i++) {
-    const curr = matches[i];
-    const next = matches[i + 1];
-    const rawVal = innerTrimmed.slice(curr.valueStart, next ? next.matchStart : innerTrimmed.length);
-    args[curr.key] = coerceArgValue(rawVal, props[curr.key]?.type);
-  }
-  return { name: tool.function.name, arguments: args };
+  const args = extractArgsBySchema(innerTrimmed, tool);
+  return args ? { name: tool.function.name, arguments: args } : null;
 }
 
 function tryPushCalls(raw, names, calls, tools = []) {

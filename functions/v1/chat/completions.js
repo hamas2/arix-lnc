@@ -57,6 +57,22 @@ function normalizeChatMessages(messages) {
 
 function openAIError(message, status, code) { return withCors(apiError(message, status, code)); }
 
+function progressiveSse(events) {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      let index = 0;
+      const pump = () => {
+        if (index >= events.length) { controller.close(); return; }
+        controller.enqueue(encoder.encode(events[index++]));
+        setTimeout(pump, 18);
+      };
+      pump();
+    },
+  });
+  return withCors(new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } }));
+}
+
 function buildCompletionSse({ chatId, created, model, content, toolCalls, includeUsage, usage }) {
   const events = [];
   if (toolCalls.length) {
@@ -87,13 +103,14 @@ function buildCompletionSse({ chatId, created, model, content, toolCalls, includ
       choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
     })}\n\n`);
   } else {
-    events.push(`data: ${JSON.stringify({
+    const chunks = String(content || "").match(/.{1,32}(?:\s|$)|.{1,32}/gs) || [String(content || "")];
+    chunks.forEach((chunk, index) => events.push(`data: ${JSON.stringify({
       id: chatId,
       object: "chat.completion.chunk",
       created,
       model,
-      choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }],
-    })}\n\n`);
+      choices: [{ index: 0, delta: { ...(index === 0 ? { role: "assistant" } : {}), content: chunk }, finish_reason: null }],
+    })}\n\n`));
     events.push(`data: ${JSON.stringify({
       id: chatId,
       object: "chat.completion.chunk",
@@ -113,14 +130,7 @@ function buildCompletionSse({ chatId, created, model, content, toolCalls, includ
     })}\n\n`);
   }
   events.push("data: [DONE]\n\n");
-  return withCors(new Response(events.join(""), {
-    headers: {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      connection: "keep-alive",
-      "x-accel-buffering": "no",
-    },
-  }));
+  return progressiveSse(events);
 }
 
 function streamResponse(upstream, model, includeUsage = false) {

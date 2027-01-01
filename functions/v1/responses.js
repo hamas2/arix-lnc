@@ -84,6 +84,22 @@ function responseEvent(type, data) {
   return `data: ${JSON.stringify({ type, ...data })}\n\n`;
 }
 
+function progressiveSse(events) {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      let index = 0;
+      const pump = () => {
+        if (index >= events.length) { controller.close(); return; }
+        controller.enqueue(encoder.encode(events[index++]));
+        setTimeout(pump, 18);
+      };
+      pump();
+    },
+  });
+  return withCors(new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } }));
+}
+
 function emitResponsesSse({ responseId, messageId, responseCreated, model, content, toolCalls, usage }) {
   const safeUsage = usage || { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
   if (toolCalls.length) {
@@ -137,16 +153,15 @@ function emitResponsesSse({ responseId, messageId, responseCreated, model, conte
     responseEvent("response.created", { response: { ...finalResponse, status: "in_progress", output: [] } }),
     responseEvent("response.output_item.added", { response_id: responseId, output_index: 0, item: { ...finalItem, status: "in_progress", content: [] } }),
     responseEvent("response.content_part.added", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } }),
-    responseEvent("response.output_text.delta", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, delta: content }),
+    ...(String(content || "").match(/.{1,32}(?:\s|$)|.{1,32}/gs) || [String(content || "")]).map((chunk) =>
+      responseEvent("response.output_text.delta", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, delta: chunk })),
     responseEvent("response.output_text.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, text: content }),
     responseEvent("response.content_part.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: finalItem.content[0] }),
     responseEvent("response.output_item.done", { response_id: responseId, output_index: 0, item: finalItem }),
     responseEvent("response.completed", { response: finalResponse }),
     "data: [DONE]\n\n",
   ].join("");
-  return withCors(new Response(events, {
-    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" },
-  }));
+  return progressiveSse(events.match(/data: .*?\n\n/g) || [events]);
 }
 
 function streamResponse(upstream, model) {

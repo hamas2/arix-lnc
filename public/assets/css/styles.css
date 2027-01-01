@@ -178,8 +178,8 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
 }
 .hero h1, .section-heading h2, .connect-copy h2, .keys-intro h2 {
   margin: 0;
-  font: 800 clamp(2.1rem, 4.8vw, 4.1rem)/1.2 var(--body);
-  letter-spacing: 0;
+  font: 800 clamp(2.2rem, 5vw, 4.4rem)/1.12 var(--display);
+  letter-spacing: -.04em;
 }
 .hero h1 span, .section-heading h2 span, .connect-copy h2 span, .keys-intro h2 span {
   color: var(--gold);
@@ -526,9 +526,15 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
 .dashboard-head h3 { margin: 4px 0 0; font-size: 1.2rem; }
 .dash-lock { color: var(--gold); font-size: 1.3rem; }
 
+.github-btn {
+  border-color: var(--border);
+  background: var(--pure-black);
+  color: var(--text);
+}
+.github-btn:hover { border-color: var(--gold); color: var(--gold); }
 .github-gate {
   display: grid;
-  gap: 16px;
+  gap: 14px;
 }
 .gate-copy {
   margin: 0;
@@ -537,12 +543,8 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
   line-height: 1.8;
 }
 .gate-copy strong { color: var(--text); }
-.github-cta {
-  min-height: 50px;
-  font-size: .95rem;
-}
 .gate-perks {
-  margin: 4px 0 0;
+  margin: 0;
   padding: 14px 16px;
   padding-inline-start: 28px;
   border: 1px solid var(--border);
@@ -554,6 +556,7 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
   gap: 6px;
 }
 .gate-perks code { color: var(--gold); }
+.gate-perks strong { color: var(--gold-soft); }
 .gate-error {
   margin: 0;
   padding: 11px 13px;
@@ -564,8 +567,43 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
   font-size: .82rem;
   line-height: 1.7;
 }
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: .74rem;
+}
+.auth-divider::before, .auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
 
-.auth-tabs, .github-gate[hidden], .keys-panel[hidden], .create-key-form[hidden], .new-key-box[hidden], .dashboard-failure[hidden], .gate-error[hidden] {
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--pure-black);
+}
+.auth-tab {
+  min-height: 40px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: .84rem;
+}
+.auth-tab.is-active { background: var(--gold); color: var(--pure-black); font-weight: 700; }
+
+.auth-form[hidden], .github-gate[hidden], .keys-panel[hidden], .create-key-form[hidden], .new-key-box[hidden], .dashboard-failure[hidden], .gate-error[hidden] {
   display: none;
 }
 .auth-form label, .create-key-form label {

@@ -252,7 +252,7 @@ export async function onRequestPost({ request, env }) {
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const normalizedMessages = normalizeChatMessages(body.messages);
   if (hasIdentityOverride(normalizedMessages)) {
-    const refusal = await generateIdentityRefusal(selected, env);
+    const refusal = await generateIdentityRefusal(selected, env, normalizedMessages);
     const chatId = `chatcmpl-${crypto.randomUUID()}`;
     const created = Math.floor(Date.now() / 1000);
     if (body.stream === true) {

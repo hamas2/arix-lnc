@@ -274,7 +274,7 @@ export async function onRequestPost({ request, env }) {
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const internalMessages = toMessages(body);
   if (hasIdentityOverride(internalMessages)) {
-    const refusal = await generateIdentityRefusal(selected, env);
+    const refusal = await generateIdentityRefusal(selected, env, internalMessages);
     const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
     const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
     const created = Math.floor(Date.now() / 1000);

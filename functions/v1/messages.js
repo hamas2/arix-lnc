@@ -236,7 +236,7 @@ function anthropicImageUrls(messages) {
   const tools = body.tool_choice?.type === "none" ? [] : normalizeTools(body.tools);
   const internalMessages = toInternalMessages(body);
   if (hasIdentityOverride(internalMessages)) {
-    const refusal = await generateIdentityRefusal(selected, env);
+    const refusal = await generateIdentityRefusal(selected, env, internalMessages);
     const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
     if (body.stream === true) {
       return emitAnthropicSse({ messageId, model: selected.id, content: refusal, toolCalls: [], usage: { input_tokens: 0, output_tokens: 0 } });

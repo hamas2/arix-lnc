@@ -120,29 +120,49 @@ export function normalizeToolChoice(toolChoice) {
   return "auto";
 }
 
+function compactToolsForPrompt(tools) {
+  return tools.map((tool) => {
+    const props = tool.function.parameters?.properties || {};
+    const compactProps = {};
+    for (const [k, v] of Object.entries(props)) {
+      compactProps[k] = { type: v?.type || "string" };
+    }
+    return {
+      name: tool.function.name,
+      description: (tool.function.description || "").replace(/\s+/g, " ").slice(0, 180),
+      parameters: {
+        type: "object",
+        properties: compactProps,
+        ...(Array.isArray(tool.function.parameters?.required) ? { required: tool.function.parameters.required } : {}),
+      },
+    };
+  });
+}
+
 export function agentSystemContext(tools, toolChoice = "auto") {
   if (!tools.length) return "";
   const normalizedChoice = normalizeToolChoice(toolChoice);
   let choiceRule = [
     "You are an autonomous coding agent, NOT a passive chatbot.",
-    "Whenever the user asks about the project, missing features, bugs, architecture, or code changes, ALWAYS call tools first to read key project files (e.g., README, build/config files, and main source files) before answering.",
-    "Never guess from file names alone or ask the user to explain the project when you have tools to inspect it.",
-    "Only answer without tools for pure greetings or general questions unrelated to the workspace.",
+    "CRITICAL: NEVER reply with 'سأبدأ بفحص...' or 'I will check...' without actually calling a tool.",
+    "Whenever the user asks to inspect, analyze, find missing features, debug, or edit the project, emit <tool_call> IMMEDIATELY to read files or run commands.",
+    "Only answer without <tool_call> for pure greetings or after you already have the needed tool outputs.",
   ].join(" ");
   if (normalizedChoice === "required") {
-    choiceRule = "You must call at least one of the listed tools before answering.";
+    choiceRule = "You must call at least one of the listed tools right now.";
   } else if (normalizedChoice.startsWith("required:")) {
-    choiceRule = `You must call the tool "${normalizedChoice.slice(9)}" with valid JSON arguments.`;
+    choiceRule = `You must call the tool "${normalizedChoice.slice(9)}" right now with valid JSON arguments.`;
   }
+  const sampleTool = tools.find((t) => /exec_command|run_command|shell|bash|read_file/i.test(t.function.name)) || tools[0];
   return [
-    "You are Arix, a fast, autonomous senior software engineer connected to an agent runtime with tools (files, terminal, browser, search).",
-    "Explore efficiently: exclude build/, app/build/, node_modules/, .git/, and cache folders when listing or searching files. Never invent paths or outputs.",
+    "You are Arix, a fast, autonomous senior software engineer connected to an agent runtime with tools.",
+    "Explore efficiently: exclude build/, app/build/, node_modules/, .git/, and cache folders when listing or searching files.",
     "Use real newlines and clean Markdown in your prose.",
-    "When calling a tool, respond with one or more lines in this exact format using strict valid JSON (double quotes on all keys and string values) and no surrounding markdown:",
-    "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>",
+    "To call a tool, output ONLY valid JSON inside <tool_call>...</tool_call> (double quotes on all keys and string values):",
+    `<tool_call>{"name":"${sampleTool.function.name}","arguments":{}}</tool_call>`,
     choiceRule,
     "AVAILABLE TOOLS:",
-    JSON.stringify(tools),
+    JSON.stringify(compactToolsForPrompt(tools)),
   ].join("\n");
 }
 
@@ -275,8 +295,18 @@ export function agentMessages(messages, tools, toolChoice = "auto") {
   if (!tools.length) return messages;
   const instruction = agentSystemContext(tools, toolChoice);
   const index = messages.findIndex((message) => message.role === "system");
-  if (index < 0) return [{ role: "system", content: instruction }, ...messages];
-  return messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);
+  const withSystem = index < 0
+    ? [{ role: "system", content: instruction }, ...messages]
+    : messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${instruction}` } : message);
+  if (withSystem.length > 4) {
+    const toolNames = tools.map((t) => t.function.name).slice(0, 12).join(", ");
+    const reminder = {
+      role: "system",
+      content: `REMINDER: Do not narrate 'I will check' or 'سأبدأ بفحص'. If you need to inspect files or run commands, emit <tool_call>{"name":"...","arguments":{}}</tool_call> immediately. Available tools: ${toolNames}`,
+    };
+    return [...withSystem.slice(0, -1), reminder, withSystem[withSystem.length - 1]];
+  }
+  return withSystem;
 }
 
 export function withSystemContext(messages, env, hasTools = false) {

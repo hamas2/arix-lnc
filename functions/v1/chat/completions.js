@@ -1,6 +1,7 @@
 import { DEFAULT_SYSTEM_CONTEXT, MODELS, UPSTREAMS } from "../../_shared/models.js";
 import { apiError, corsHeaders, json, readJson, withCors } from "../../_shared/http.js";
 import { sha256 } from "../../_shared/auth.js";
+import { collectDarkPs, requestDarkPs, streamDarkPs } from "../../_shared/darkps.js";
 
 async function authorized(request, env) {
   const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") || "");
@@ -12,8 +13,12 @@ async function authorized(request, env) {
 }
 
 function validMessages(messages) {
-  return Array.isArray(messages) && messages.length > 0 && messages.length <= 50 && messages.every((item) =>
-    item && ["system", "user", "assistant"].includes(item.role) && typeof item.content === "string" && item.content.length <= 40_000);
+  return Array.isArray(messages) && messages.length > 0 && messages.length <= 50 && messages.every((item) => {
+    if (!item || !["system", "user", "assistant"].includes(item.role)) return false;
+    if (typeof item.content === "string") return item.content.length <= 40_000;
+    if (!Array.isArray(item.content) || item.content.length > 8) return false;
+    return item.content.every((part) => part && typeof part === "object" && (typeof part.text === "string" || part.type === "image_url"));
+  });
 }
 
 function withSystemContext(messages, env) {
@@ -99,13 +104,30 @@ export async function onRequestPost({ request, env }) {
   const upstreamUrl = `${UPSTREAMS[selected.host]}/api/chat`;
   const upstreamMessages = withSystemContext(body.messages, env);
   const think = thinkingLevel(body, selected);
+  const chatId = `chatcmpl-${crypto.randomUUID()}`;
+  const created = Math.floor(Date.now() / 1000);
+  if (env.DARKPS_ENABLED !== "false") {
+    try {
+      const darkResponse = await requestDarkPs(upstreamMessages, env);
+      if (body.stream === true) {
+        const stream = streamDarkPs(
+          darkResponse,
+          (text) => `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })}\n\n`,
+          () => `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+        );
+        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
+      }
+      const content = await collectDarkPs(darkResponse);
+      if (content) return withCors(json({ id: chatId, object: "chat.completion", created, model: selected.id, choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } }));
+    } catch { /* Fall back to Ollama if the fast provider is unavailable. */ }
+  }
   let upstream;
   try {
     upstream = await fetch(upstreamUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: selected.source, messages: upstreamMessages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(45_000),
     });
   } catch {
     return openAIError("The selected upstream model is unavailable right now.", 502, "upstream_unavailable");

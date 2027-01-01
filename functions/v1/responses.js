@@ -1,6 +1,7 @@
 import { DEFAULT_SYSTEM_CONTEXT, MODELS, UPSTREAMS } from "../_shared/models.js";
 import { sha256 } from "../_shared/auth.js";
 import { apiError, corsHeaders, json, readJson, withCors } from "../_shared/http.js";
+import { collectDarkPs, requestDarkPs, streamDarkPs } from "../_shared/darkps.js";
 
 async function authorized(request, env) {
   const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") || "");
@@ -47,6 +48,11 @@ function thinkingLevel(body, selected) {
 function withSystemContext(messages, env) {
   const context = typeof env.ARIX_SYSTEM_CONTEXT === "string" && env.ARIX_SYSTEM_CONTEXT.trim() ? env.ARIX_SYSTEM_CONTEXT.trim() : DEFAULT_SYSTEM_CONTEXT;
   return context ? [{ role: "system", content: context }, ...messages] : messages;
+}
+
+function inputImageUrls(input) {
+  if (!Array.isArray(input)) return [];
+  return input.flatMap((item) => Array.isArray(item?.content) ? item.content.map((part) => part?.image_url?.url || part?.image_url).filter(Boolean) : []);
 }
 
 function responseEvent(type, data) {
@@ -146,6 +152,37 @@ export async function onRequestPost({ request, env }) {
   const temperature = body.temperature === undefined ? 0.7 : Number(body.temperature);
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) return withCors(apiError("temperature must be between 0 and 2.", 400, "invalid_request_error"));
 
+  const responseId = `resp_${crypto.randomUUID().replaceAll("-", "")}`;
+  const messageId = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
+  const responseCreated = Math.floor(Date.now() / 1000);
+  if (env.DARKPS_ENABLED !== "false") {
+    try {
+      const darkResponse = await requestDarkPs(messages, env, inputImageUrls(body.input));
+      if (body.stream === true) {
+        const initial = [
+          responseEvent("response.created", { response: { id: responseId, object: "response", created_at: responseCreated, status: "in_progress", model: selected.id, output: [] } }),
+          responseEvent("response.output_item.added", { response_id: responseId, output_index: 0, item: { id: messageId, type: "message", status: "in_progress", role: "assistant", content: [] } }),
+          responseEvent("response.content_part.added", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } }),
+        ].join("");
+        const stream = streamDarkPs(
+          darkResponse,
+          (text) => responseEvent("response.output_text.delta", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, delta: text }),
+          (text) => [
+            responseEvent("response.output_text.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, text }),
+            responseEvent("response.content_part.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text, annotations: [] } }),
+            responseEvent("response.output_item.done", { response_id: responseId, output_index: 0, item: { id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text, annotations: [] }] } }),
+            responseEvent("response.completed", { response: { id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text, annotations: [] }] }] } }),
+            "data: [DONE]\n\n",
+          ].join(""),
+          initial,
+        );
+        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
+      }
+      const content = await collectDarkPs(darkResponse);
+      if (content) return withCors(json({ id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] }], output_text: content, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }));
+    } catch { /* Fall back to Ollama if the fast provider is unavailable. */ }
+  }
+
   let upstream;
   const think = thinkingLevel(body, selected);
   try {
@@ -153,7 +190,7 @@ export async function onRequestPost({ request, env }) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: selected.source, messages, stream: body.stream === true, ...(think ? { think } : {}), keep_alive: "15m", options: { num_predict: numPredict, temperature } }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(45_000),
     });
   } catch {
     return withCors(apiError("The selected upstream model is unavailable right now.", 502, "upstream_unavailable"));
@@ -164,11 +201,11 @@ export async function onRequestPost({ request, env }) {
   try { result = await upstream.json(); } catch { return withCors(apiError("The upstream model returned an invalid response.", 502, "upstream_error")); }
   const content = result.message?.content;
   if (typeof content !== "string") return withCors(apiError("The upstream model returned an empty response.", 502, "upstream_error"));
-  const created = Math.floor(Date.now() / 1000);
+  const ollamaCreated = Math.floor(Date.now() / 1000);
   return withCors(json({
     id: `resp_${crypto.randomUUID().replaceAll("-", "")}`,
     object: "response",
-    created_at: created,
+    created_at: ollamaCreated,
     status: "completed",
     model: selected.id,
     output: [{ id: `msg_${crypto.randomUUID().replaceAll("-", "")}`, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", annotations: [], text: content }] }],

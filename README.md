@@ -1,0 +1,63 @@
+# Arix LNC Gateway
+
+بوابة API عربية متوافقة مع OpenAI، تعمل على Cloudflare Pages Functions وتوجّه الطلبات إلى نماذج Arix عبر خوادم Ollama خارجية.
+
+## ما الذي يقدمه المشروع؟
+
+- إنشاء وإلغاء مفاتيح API من لوحة إدارة محمية.
+- تخزين بصمة المفتاح في Cloudflare D1 فقط؛ المفتاح الكامل يظهر مرة واحدة عند إنشائه.
+- `GET /v1/models` لعرض أسماء Arix العامة.
+- `POST /v1/chat/completions` بصيغة OpenAI، مع دعم `stream: true`.
+- واجهة عربية RTL متجاوبة تعمل من مجلد `public`.
+
+الأسماء العامة لا تكشف أسماء النماذج الداخلية:
+
+`arix-nova-v1`, `arix-forge-v1`, `arix-orbit-v1`, `arix-halo-v1`, `arix-pulse-v1`, `arix-vertex-v1`.
+
+## إعداد Cloudflare Pages
+
+1. أنشئ قاعدة D1 باسم `arix-lnc`.
+2. نفّذ ملف `migrations/0001_init.sql` على القاعدة.
+3. أنشئ Pages project من مستودع GitHub هذا.
+4. اجعل مجلد النشر `public`، ولا تضع build command للمشروع الثابت.
+5. أضف D1 binding باسم `DB` إلى المشروع.
+6. أضف Secrets باسم:
+
+   - `ADMIN_PASSWORD`: كلمة مرور طويلة وفريدة للوحة الإدارة.
+   - `SESSION_SECRET`: قيمة عشوائية لا تقل عن 32 حرفًا.
+
+7. أعد النشر بعد إضافة الـ binding والـ secrets.
+8. اربط الدومين من Cloudflare Pages، وبعدها يكون العنوان:
+
+   `https://your-domain/v1`
+
+## استخدام API
+
+```bash
+curl https://your-domain/v1/models \
+  -H 'Authorization: Bearer arix_live_your_key'
+```
+
+```bash
+curl https://your-domain/v1/chat/completions \
+  -H 'Authorization: Bearer arix_live_your_key' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "arix-forge-v1",
+    "messages": [{"role": "user", "content": "هلا"}]
+  }'
+```
+
+## تشغيل محلي
+
+يتطلب Wrangler وD1 محلية. انسخ `.env.example` إلى `.dev.vars`، ثم استخدم:
+
+```bash
+npx wrangler pages dev public
+```
+
+لا تضع `.dev.vars` أو أي سر في GitHub.
+
+## ملاحظة تشغيلية
+
+التوجيه يعتمد على خوادم Ollama خارجية محددة في `functions/_shared/models.js`. التوفر، الأداء، والخصوصية تابعون لمشغلي تلك الخوادم؛ لا ترسل كلمات مرور أو بيانات شخصية في الطلبات.

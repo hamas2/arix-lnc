@@ -269,6 +269,13 @@ function tryPushCalls(raw, names, calls, tools = []) {
     if (!repaired) return;
     value = repaired;
   }
+  const hasKnownName = (v) => Array.isArray(v)
+    || Array.isArray(v?.tool_calls)
+    || names.has((v?.function || v)?.name);
+  if (!hasKnownName(value)) {
+    const repaired = repairToolCall(raw, tools);
+    if (repaired) value = repaired;
+  }
   const list = Array.isArray(value) ? value : value?.tool_calls || [value];
   for (const item of list) {
     if (calls.length >= 16) break;

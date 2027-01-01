@@ -565,7 +565,7 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
   line-height: 1.7;
 }
 
-.auth-tabs, .keys-panel[hidden], .create-key-form[hidden], .new-key-box[hidden], .dashboard-failure[hidden], .gate-error[hidden] {
+.auth-tabs, .github-gate[hidden], .keys-panel[hidden], .create-key-form[hidden], .new-key-box[hidden], .dashboard-failure[hidden], .gate-error[hidden] {
   display: none;
 }
 .auth-form label, .create-key-form label {
@@ -694,6 +694,28 @@ code, bdi { font-family: var(--display); unicode-bidi: isolate; }
 }
 .dashboard-footer { justify-content: space-between; margin-top: 16px; color: var(--muted); font-size: .74rem; }
 .dashboard-footer button { border: 0; background: none; color: var(--gold); font-size: .76rem; font-weight: 600; }
+.user-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.logout-button {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--pure-black);
+  color: var(--gold);
+  padding: 6px 13px;
+  font-size: .74rem;
+  font-weight: 700;
+  transition: border-color .2s var(--ease), color .2s var(--ease), background .2s var(--ease);
+}
+.logout-button:hover {
+  border-color: var(--gold);
+  background: var(--surface-2);
+  color: var(--gold-soft);
+}
 .dashboard-failure {
   margin-top: 12px;
   padding: 11px 13px;

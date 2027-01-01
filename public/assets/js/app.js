@@ -288,11 +288,16 @@ claude`,
   })();
 
   $("#logout-button")?.addEventListener("click", async () => {
+    const button = $("#logout-button");
+    if (button) button.disabled = true;
     try {
       await api("/api/auth/logout", { method: "POST", body: "{}" });
+      setError("");
+      window.history.replaceState({}, "", `${window.location.pathname}#keys`);
       window.location.reload();
     } catch (error) {
       setError(error.message);
+      if (button) button.disabled = false;
     }
   });
 

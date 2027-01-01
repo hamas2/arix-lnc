@@ -13,9 +13,16 @@ export async function ensureAuthSchema(db) {
         name TEXT NOT NULL,
         email TEXT NOT NULL UNIQUE,
         password_hash TEXT NOT NULL,
+        github_id TEXT,
         created_at TEXT NOT NULL
       )`).run();
+      try {
+        await db.prepare("ALTER TABLE users ADD COLUMN github_id TEXT").run();
+      } catch {
+        /* Column github_id already exists. */
+      }
       await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)").run();
+      await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_github_id ON users(github_id) WHERE github_id IS NOT NULL").run();
       try {
         await db.prepare("ALTER TABLE api_keys ADD COLUMN user_id TEXT").run();
       } catch {

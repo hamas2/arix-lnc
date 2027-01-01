@@ -115,22 +115,34 @@ export async function onRequestGet({ request, env }) {
 
     const displayName = String(ghUser.name || ghUser.login || "GitHub User").trim().slice(0, 60);
 
+    // Stability: link accounts to the GitHub numeric ID so a changed/private email never opens a second account.
+    const githubId = String(ghUser.id || "").trim();
     let user;
     let newRawKey = "";
     let userCreated = false;
     try {
       await ensureAuthSchema(env.DB);
-      user = await env.DB.prepare("SELECT id, name, email, created_at FROM users WHERE email = ?")
-        .bind(email).first();
+      if (githubId) {
+        user = await env.DB.prepare("SELECT id, name, email, github_id, created_at FROM users WHERE github_id = ?")
+          .bind(githubId).first();
+      }
+      if (!user) {
+        user = await env.DB.prepare("SELECT id, name, email, github_id, created_at FROM users WHERE email = ?")
+          .bind(email).first();
+        if (user && githubId && !user.github_id) {
+          await env.DB.prepare("UPDATE users SET github_id = ? WHERE id = ? AND (github_id IS NULL OR github_id = '')")
+            .bind(githubId, user.id).run();
+        }
+      }
 
       if (!user) {
         const userId = crypto.randomUUID();
         const createdAt = new Date().toISOString();
         // GitHub-only accounts never use a password; store a random unusable marker (not a PBKDF2 hash).
         const passwordMarker = `github$${randomToken(24)}`;
-        await env.DB.prepare("INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)")
-          .bind(userId, displayName, email, passwordMarker, createdAt).run();
-        user = { id: userId, name: displayName, email, created_at: createdAt };
+        await env.DB.prepare("INSERT INTO users (id, name, email, password_hash, github_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+          .bind(userId, displayName, email, passwordMarker, githubId || null, createdAt).run();
+        user = { id: userId, name: displayName, email, github_id: githubId || null, created_at: createdAt };
         userCreated = true;
 
         newRawKey = `arix_live_${randomToken(32)}`;
@@ -141,8 +153,14 @@ export async function onRequestGet({ request, env }) {
       logAuthEvent(env, "db_error", String(dbError?.message || dbError));
       // If a concurrent first login already created the user, reuse that row.
       try {
-        user = await env.DB.prepare("SELECT id, name, email, created_at FROM users WHERE email = ?")
-          .bind(email).first();
+        if (githubId) {
+          user = await env.DB.prepare("SELECT id, name, email, github_id, created_at FROM users WHERE github_id = ?")
+            .bind(githubId).first();
+        }
+        if (!user) {
+          user = await env.DB.prepare("SELECT id, name, email, github_id, created_at FROM users WHERE email = ?")
+            .bind(email).first();
+        }
       } catch { /* ignore */ }
       if (!user) return backToGate(env, "db", secure);
       newRawKey = "";

@@ -232,7 +232,7 @@ function anthropicImageUrls(messages) {
   if (!selected) return anthropicError("Unknown model. Use GET /v1/models to list available models.", 400, "not_found_error");
 
   const tools = body.tool_choice?.type === "none" ? [] : normalizeTools(body.tools);
-  const messages = withSystemContext(toInternalMessages(body), env, tools.length > 0);
+  const messages = withSystemContext(toInternalMessages(body), env, tools.length > 0, selected);
   if (!messages.length || messages.some((message) => message.content.length > 800_000)) {
     return anthropicError("messages must contain readable text.", 400);
   }

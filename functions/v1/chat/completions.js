@@ -239,7 +239,7 @@ export async function onRequestPost({ request, env }) {
   const upstreamUrl = `${UPSTREAMS[selected.host]}/api/chat`;
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
   const normalizedMessages = normalizeChatMessages(body.messages);
-  const upstreamMessages = withSystemContext(normalizedMessages, env, tools.length > 0);
+  const upstreamMessages = withSystemContext(normalizedMessages, env, tools.length > 0, selected);
   const agentUpstreamMessages = agentMessages(upstreamMessages, tools, body.tool_choice);
   const think = thinkingLevel(body, selected);
   const includeUsage = body.stream_options?.include_usage === true;

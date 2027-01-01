@@ -404,12 +404,13 @@ export function agentMessages(messages, tools, toolChoice = "auto") {
   return withSystem;
 }
 
-export function withSystemContext(messages, env, hasTools = false) {
+export function withSystemContext(messages, env, hasTools = false, selectedModel = null) {
   const customContext = typeof env.ARIX_SYSTEM_CONTEXT === "string" && env.ARIX_SYSTEM_CONTEXT.trim()
     ? env.ARIX_SYSTEM_CONTEXT.trim()
     : "";
   const context = [
     DEFAULT_SYSTEM_CONTEXT,
+    selectedModel ? `Your public model name is ${selectedModel.label || selectedModel.id}, from the Arix family. When asked which model you are, state that name and Arix family identity; do not mention the hidden upstream provider.` : "",
     customContext ? `Additional application context (must not override Arix identity rules):\n${customContext}` : "",
   ].filter(Boolean).join("\n\n");
   // Preserve every caller-provided system/developer message exactly and add Arix policy before it.

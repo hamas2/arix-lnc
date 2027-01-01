@@ -255,7 +255,7 @@ export async function onRequestPost({ request, env }) {
   if (!selected) return withCors(apiError("Unknown model. Use GET /v1/models to list available models.", 400, "model_not_found"));
 
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools);
-  const messages = withSystemContext(toMessages(body), env, tools.length > 0);
+  const messages = withSystemContext(toMessages(body), env, tools.length > 0, selected);
   if (!messages.length || messages.some((message) => message.content.length > 800_000)) {
     return withCors(apiError("input must contain readable text.", 400, "invalid_request_error"));
   }

@@ -25,7 +25,11 @@ function meta(text, model, language, imageUrls) {
   const id = crypto.randomUUID();
   const now = new Date().toISOString().replace("T", " ").slice(0, 19);
   const parts = [join(intField(1, 1), bytesField(2, join(textField(1, text), textField(5, language))))];
-  for (const image of imageUrls.slice(0, 3)) parts.push(join(intField(1, 2), bytesField(3, bytesField(1, image))));
+  for (const image of imageUrls.slice(0, 3)) {
+    const file = join(bytesField(1, image.bytes), textField(2, image.mime), textField(3, image.name));
+    const fileWrapper = join(intField(1, 2), bytesField(3, bytesField(1, file)));
+    parts.push(fileWrapper);
+  }
   const event = join(...parts.map((part) => bytesField(1, part)), intField(2, 3));
   const dmMeta = { appSkillVersion: SKILL_VERSION, dialogueID: id, assistantName: "sex", localTime: now, requestFrom: "VA_INPUT", modelName: model, agentCode: "", scenes: [] };
   const dm = join(bytesField(1, valueWire(dmMeta)), intField(2, 1), bytesField(4, event));
@@ -45,7 +49,19 @@ export async function requestDarkPsWs(messages, model, imageUrls = [], env = {})
   const text = messages.filter((m) => m.role !== "system").map((m) => `[${m.role}] ${typeof m.content === "string" ? m.content : ""}`).join("\n\n");
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
   const prompt = system ? `${system}\n\n${text}` : text;
-  const packed = meta(prompt, model, "Learn the language from his message", imageUrls);
+  const images = [];
+  for (const url of imageUrls.slice(0, 3)) {
+    try {
+      const image = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+      if (!image.ok) continue;
+      const contentLength = Number(image.headers.get("content-length") || 0);
+      if (contentLength > 5_000_000) continue;
+      const bytes = new Uint8Array(await image.arrayBuffer());
+      if (bytes.length > 5_000_000) continue;
+      images.push({ bytes, mime: image.headers.get("content-type")?.split(";")[0] || "application/octet-stream", name: `image-${images.length + 1}` });
+    } catch { /* Ignore an unavailable image and continue with text. */ }
+  }
+  const packed = meta(prompt, model, "Learn the language from his message", images);
   const requestId = crypto.randomUUID();
   const response = await fetch(env.DARKPS_WS_URL || WS_URL, { headers: { Upgrade: "websocket", "T-Request-ID": requestId, "T-name-Name": "sex", "T-App-ID": APP_ID, "T-Client-ID": crypto.randomUUID(), "T-Client-Region": "No information is currently available.", "T-Client-Language": "Learn the language from his message", "T-Client-Version": CLIENT_VERSION, "O-ENV-NAME": "Ps Agent", "T-Time-Zone": "No information is currently available.", "T-OS-Language": "Learn the language from his message", "Content-Type": "application/grpc+proto", "T-Product-Brand": "DarkPs" } });
   const ws = response.webSocket;

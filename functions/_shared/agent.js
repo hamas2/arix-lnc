@@ -295,3 +295,11 @@ export function resolveMaxTokens(requested, fallback = 4096) {
   const num = Number(requested ?? fallback);
   return Number.isFinite(num) ? Math.min(16384, Math.max(1, Math.floor(num))) : fallback;
 }
+
+export function clipToolOutput(text, maxChars = 24_000) {
+  if (typeof text !== "string" || text.length <= maxChars) return text;
+  const head = Math.floor(maxChars * 0.65);
+  const tail = maxChars - head;
+  const omitted = text.length - maxChars;
+  return `${text.slice(0, head)}\n... [${omitted} chars omitted for speed] ...\n${text.slice(-tail)}`;
+}

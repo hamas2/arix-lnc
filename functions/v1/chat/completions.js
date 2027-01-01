@@ -5,6 +5,7 @@ import { collectDarkPs, requestDarkPs, streamDarkPs } from "../../_shared/darkps
 import {
   agentMessages,
   cleanToolText,
+  clipToolOutput,
   normalizeTools,
   parseToolCalls,
   resolveMaxTokens,
@@ -44,7 +45,7 @@ function normalizeChatMessages(messages) {
     }
     if (role === "tool") {
       const prefix = `[tool_result${item.tool_call_id ? ` id=${item.tool_call_id}` : ""}${item.name ? ` name=${item.name}` : ""}] `;
-      const body = typeof item.content === "string" ? item.content : JSON.stringify(item.content ?? "");
+      const body = clipToolOutput(typeof item.content === "string" ? item.content : JSON.stringify(item.content ?? ""));
       return { role: "tool", content: `${prefix}${body}` };
     }
     return { ...item, role };

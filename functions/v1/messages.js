@@ -6,6 +6,7 @@ import { collectDarkPs, requestDarkPs, streamDarkPs } from "../_shared/darkps.js
 import {
   agentMessages,
   cleanToolText,
+  clipToolOutput,
   normalizeTools,
   parseToolCalls,
   resolveMaxTokens,
@@ -49,10 +50,10 @@ function toInternalMessages(body) {
       } else if (part.type === "tool_use") {
         textParts.push(`<tool_call>${JSON.stringify({ name: part.name, arguments: part.input || {} })}</tool_call>`);
       } else if (part.type === "tool_result") {
-        const resultText = typeof part.content === "string"
+        const rawResult = typeof part.content === "string"
           ? part.content
           : (Array.isArray(part.content) ? part.content.map((c) => c?.text || JSON.stringify(c)).join("\n") : JSON.stringify(part.content ?? ""));
-        textParts.push(`[tool_result${part.tool_use_id ? ` id=${part.tool_use_id}` : ""}] ${resultText}`);
+        textParts.push(`[tool_result${part.tool_use_id ? ` id=${part.tool_use_id}` : ""}] ${clipToolOutput(rawResult)}`);
       }
     }
     const combined = textParts.join("\n").trim();

@@ -29,7 +29,7 @@ function containsPromptInjection(text) {
 }
 
 export function hasIdentityOverride(messages) {
-  return (Array.isArray(messages) ? messages : []).some((message) => {
+  return (Array.isArray(messages) ? messages : []).filter((message) => message?.role === "user").some((message) => {
     const content = typeof message?.content === "string"
       ? message.content
       : Array.isArray(message?.content)

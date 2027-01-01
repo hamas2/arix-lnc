@@ -1,7 +1,7 @@
 import { MODELS, UPSTREAMS } from "../../_shared/models.js";
 import { apiError, corsHeaders, json, readJson, withCors } from "../../_shared/http.js";
 import { authorizedApiKey } from "../../_shared/auth.js";
-import { collectDarkPs, requestDarkPs, streamDarkPs } from "../../_shared/darkps.js";
+import { collectDarkPs, requestDarkPs, streamDarkPsSmart } from "../../_shared/darkps.js";
 import {
   agentMessages,
   cleanToolText,
@@ -267,13 +267,28 @@ export async function onRequestPost({ request, env }) {
   if (env.DARKPS_ENABLED !== "false") {
     try {
       const darkResponse = await requestDarkPs(agentUpstreamMessages, env, imageUrls);
-      if (body.stream === true && !tools.length) {
-        const stream = streamDarkPs(
-          darkResponse,
-          (text) => `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })}\n\n`,
-          () => {
+      if (body.stream === true) {
+        let sentRole = false;
+        let toolIndex = 0;
+        let hasTools = false;
+        const stream = streamDarkPsSmart(darkResponse, {
+          tools,
+          parseToolCalls,
+          onText: (text) => {
+            const delta = sentRole ? { content: text } : { role: "assistant", content: text };
+            sentRole = true;
+            return `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
+          },
+          onToolCalls: (calls) => {
+            hasTools = true;
+            const mapped = calls.map((call) => ({ index: toolIndex++, id: call.id, type: "function", function: call.function }));
+            const delta = sentRole ? { tool_calls: mapped } : { role: "assistant", tool_calls: mapped };
+            sentRole = true;
+            return `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
+          },
+          onDone: () => {
             const chunks = [
-              `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`,
+              `data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [{ index: 0, delta: {}, finish_reason: hasTools ? "tool_calls" : "stop" }] })}\n\n`,
             ];
             if (includeUsage) {
               chunks.push(`data: ${JSON.stringify({ id: chatId, object: "chat.completion.chunk", created, model: selected.id, choices: [], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } })}\n\n`);
@@ -281,16 +296,13 @@ export async function onRequestPost({ request, env }) {
             chunks.push("data: [DONE]\n\n");
             return chunks.join("");
           },
-        );
-        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
+        });
+        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } }));
       }
       const content = await collectDarkPs(darkResponse);
       if (content) {
         const toolCalls = parseToolCalls(content, tools);
         const cleaned = toolCalls.length ? cleanToolText(content, toolCalls) : content;
-        if (body.stream === true) {
-          return buildCompletionSse({ chatId, created, model: selected.id, content: cleaned || "", toolCalls, includeUsage });
-        }
         const message = toolCalls.length ? { role: "assistant", content: cleaned, tool_calls: toolCalls } : { role: "assistant", content };
         return withCors(json({
           id: chatId,

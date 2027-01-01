@@ -1,7 +1,7 @@
 import { MODELS, UPSTREAMS } from "../_shared/models.js";
 import { authorizedApiKey } from "../_shared/auth.js";
 import { apiError, corsHeaders, json, readJson, withCors } from "../_shared/http.js";
-import { collectDarkPs, requestDarkPs, streamDarkPs } from "../_shared/darkps.js";
+import { collectDarkPs, requestDarkPs, streamDarkPsSmart } from "../_shared/darkps.js";
 import {
   agentMessages,
   cleanToolText,
@@ -281,33 +281,103 @@ export async function onRequestPost({ request, env }) {
   if (env.DARKPS_ENABLED !== "false") {
     try {
       const darkResponse = await requestDarkPs(agentMessagesWithTools, env, imageUrls);
-      if (body.stream === true && !tools.length) {
-        const initial = [
-          responseEvent("response.created", { response: { id: responseId, object: "response", created_at: responseCreated, status: "in_progress", model: selected.id, output: [] } }),
-          responseEvent("response.output_item.added", { response_id: responseId, output_index: 0, item: { id: messageId, type: "message", status: "in_progress", role: "assistant", content: [] } }),
-          responseEvent("response.content_part.added", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } }),
-        ].join("");
-        const stream = streamDarkPs(
-          darkResponse,
-          (text) => responseEvent("response.output_text.delta", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, delta: text }),
-          (text) => [
-            responseEvent("response.output_text.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, text }),
-            responseEvent("response.content_part.done", { response_id: responseId, item_id: messageId, output_index: 0, content_index: 0, part: { type: "output_text", text, annotations: [] } }),
-            responseEvent("response.output_item.done", { response_id: responseId, output_index: 0, item: { id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text, annotations: [] }] } }),
-            responseEvent("response.completed", { response: { id: responseId, object: "response", created_at: responseCreated, status: "completed", model: selected.id, output: [{ id: messageId, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text, annotations: [] }] }], usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } } }),
+      if (body.stream === true) {
+        let outputIndex = 0;
+        let textOpen = false;
+        let textAcc = "";
+        const outputItems = [];
+        const closeTextItem = () => {
+          if (!textOpen) return "";
+          textOpen = false;
+          const finalItem = {
+            id: messageId,
+            type: "message",
+            status: "completed",
+            role: "assistant",
+            content: [{ type: "output_text", text: textAcc, annotations: [] }],
+          };
+          outputItems.push(finalItem);
+          const idx = outputIndex++;
+          return [
+            responseEvent("response.output_text.done", { response_id: responseId, item_id: messageId, output_index: idx, content_index: 0, text: textAcc }),
+            responseEvent("response.content_part.done", { response_id: responseId, item_id: messageId, output_index: idx, content_index: 0, part: finalItem.content[0] }),
+            responseEvent("response.output_item.done", { response_id: responseId, output_index: idx, item: finalItem }),
+          ].join("");
+        };
+        const stream = streamDarkPsSmart(darkResponse, {
+          tools,
+          parseToolCalls,
+          onStart: () => responseEvent("response.created", {
+            response: { id: responseId, object: "response", created_at: responseCreated, status: "in_progress", model: selected.id, output: [] },
+          }),
+          onText: (delta) => {
+            let out = "";
+            if (!textOpen) {
+              textOpen = true;
+              out += responseEvent("response.output_item.added", {
+                response_id: responseId,
+                output_index: outputIndex,
+                item: { id: messageId, type: "message", status: "in_progress", role: "assistant", content: [] },
+              });
+              out += responseEvent("response.content_part.added", {
+                response_id: responseId,
+                item_id: messageId,
+                output_index: outputIndex,
+                content_index: 0,
+                part: { type: "output_text", text: "", annotations: [] },
+              });
+            }
+            textAcc += delta;
+            out += responseEvent("response.output_text.delta", {
+              response_id: responseId,
+              item_id: messageId,
+              output_index: outputIndex,
+              content_index: 0,
+              delta,
+            });
+            return out;
+          },
+          onToolCalls: (calls) => {
+            let out = closeTextItem();
+            for (const call of calls) {
+              const idx = outputIndex++;
+              const item = {
+                id: call.id,
+                type: "function_call",
+                status: "completed",
+                call_id: call.id,
+                name: call.function.name,
+                arguments: call.function.arguments,
+              };
+              outputItems.push(item);
+              out += responseEvent("response.output_item.added", { response_id: responseId, output_index: idx, item: { ...item, status: "in_progress" } });
+              out += responseEvent("response.function_call_arguments.delta", { response_id: responseId, item_id: item.id, output_index: idx, delta: item.arguments });
+              out += responseEvent("response.function_call_arguments.done", { response_id: responseId, item_id: item.id, output_index: idx, name: item.name, arguments: item.arguments });
+              out += responseEvent("response.output_item.done", { response_id: responseId, output_index: idx, item });
+            }
+            return out;
+          },
+          onDone: () => [
+            closeTextItem(),
+            responseEvent("response.completed", {
+              response: {
+                id: responseId,
+                object: "response",
+                created_at: responseCreated,
+                status: "completed",
+                model: selected.id,
+                output: outputItems,
+                usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+              },
+            }),
             "data: [DONE]\n\n",
           ].join(""),
-          initial,
-        );
-        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
+        });
+        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } }));
       }
       const content = await collectDarkPs(darkResponse);
       if (content) {
         const toolCalls = parseToolCalls(content, tools);
-        const cleaned = toolCalls.length ? (cleanToolText(content, toolCalls) || "") : content;
-        if (body.stream === true) {
-          return emitResponsesSse({ responseId, messageId, responseCreated, model: selected.id, content: cleaned, toolCalls });
-        }
         if (toolCalls.length) {
           const output = toolCalls.map((call) => ({
             id: call.id,

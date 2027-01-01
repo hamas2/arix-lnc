@@ -2,7 +2,7 @@
 import { MODELS, UPSTREAMS } from "../_shared/models.js";
 import { authorizedApiKey } from "../_shared/auth.js";
 import { corsHeaders, json, readJson, withCors } from "../_shared/http.js";
-import { collectDarkPs, requestDarkPs, streamDarkPs } from "../_shared/darkps.js";
+import { collectDarkPs, requestDarkPs, streamDarkPsSmart } from "../_shared/darkps.js";
 import {
   agentMessages,
   cleanToolText,
@@ -246,32 +246,61 @@ export async function onRequestPost({ request, env }) {
   if (env.DARKPS_ENABLED !== "false") {
     try {
       const darkResponse = await requestDarkPs(agentMessagesWithTools, env);
-      if (body.stream === true && !tools.length) {
-        const initial = [
-          anthropicEvent("message_start", {
+      if (body.stream === true) {
+        let blockIndex = 0;
+        let textOpen = false;
+        let hasTools = false;
+        const closeTextBlock = () => {
+          if (!textOpen) return "";
+          textOpen = false;
+          return anthropicEvent("content_block_stop", { type: "content_block_stop", index: blockIndex++ });
+        };
+        const stream = streamDarkPsSmart(darkResponse, {
+          tools,
+          parseToolCalls,
+          onStart: () => anthropicEvent("message_start", {
             type: "message_start",
             message: { id: messageId, type: "message", role: "assistant", model: selected.id, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } },
           }),
-          anthropicEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
-        ].join("");
-        const stream = streamDarkPs(
-          darkResponse,
-          (text) => anthropicEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }),
-          () => [
-            anthropicEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
-            anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } }),
+          onText: (text) => {
+            let out = "";
+            if (!textOpen) {
+              textOpen = true;
+              out += anthropicEvent("content_block_start", { type: "content_block_start", index: blockIndex, content_block: { type: "text", text: "" } });
+            }
+            out += anthropicEvent("content_block_delta", { type: "content_block_delta", index: blockIndex, delta: { type: "text_delta", text } });
+            return out;
+          },
+          onToolCalls: (calls) => {
+            hasTools = true;
+            let out = closeTextBlock();
+            for (const call of calls) {
+              const idx = blockIndex++;
+              out += anthropicEvent("content_block_start", {
+                type: "content_block_start",
+                index: idx,
+                content_block: { type: "tool_use", id: call.id, name: call.function.name, input: {} },
+              });
+              out += anthropicEvent("content_block_delta", {
+                type: "content_block_delta",
+                index: idx,
+                delta: { type: "input_json_delta", partial_json: call.function.arguments },
+              });
+              out += anthropicEvent("content_block_stop", { type: "content_block_stop", index: idx });
+            }
+            return out;
+          },
+          onDone: () => [
+            closeTextBlock(),
+            anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: hasTools ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 0 } }),
             anthropicEvent("message_stop", { type: "message_stop" }),
           ].join(""),
-          initial,
-        );
-        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive" } }));
+        });
+        return withCors(new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" } }));
       }
       const content = await collectDarkPs(darkResponse);
       if (content) {
         const toolCalls = parseToolCalls(content, tools);
-        if (body.stream === true) {
-          return emitAnthropicSse({ messageId, model: selected.id, content, toolCalls });
-        }
         return withCors(json({
           id: messageId,
           type: "message",

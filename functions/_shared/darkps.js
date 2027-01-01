@@ -98,3 +98,144 @@ export function streamDarkPs(response, formatText, formatDone, initial = "") {
   });
   return body;
 }
+
+const TOOL_OPEN = "<tool_call>";
+const TOOL_CLOSE = "</tool_call>";
+
+function partialOpenTagLength(text) {
+  const lower = text.toLowerCase();
+  for (let len = Math.min(TOOL_OPEN.length - 1, lower.length); len >= 1; len--) {
+    if (TOOL_OPEN.startsWith(lower.slice(-len))) return len;
+  }
+  return 0;
+}
+
+/**
+ * Streams DarkPs SSE chunks in real time while holding back only <tool_call>...</tool_call>
+ * blocks (or a leading raw JSON tool block) so normal text streams immediately.
+ */
+export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStart, onText, onToolCalls, onDone }) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const encoder = new TextEncoder();
+  let sseBuffer = "";
+  let pending = "";
+  let inToolTag = false;
+  let holdingLeadingJson = null;
+  let emittedAnything = false;
+
+  const enqueue = (controller, str) => {
+    if (str) controller.enqueue(encoder.encode(str));
+  };
+
+  const flushText = (controller, text) => {
+    if (!text) return;
+    emittedAnything = true;
+    enqueue(controller, onText(text));
+  };
+
+  const handleChunkText = (controller, chunk) => {
+    pending += chunk;
+    if (holdingLeadingJson === null && !emittedAnything && tools.length) {
+      const trimmed = pending.trimStart();
+      if (!trimmed) return;
+      holdingLeadingJson = trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("```");
+    }
+    if (holdingLeadingJson) {
+      if (pending.length > 4000) {
+        holdingLeadingJson = false;
+      } else {
+        return;
+      }
+    }
+
+    while (pending.length) {
+      if (inToolTag) {
+        const closeIdx = pending.toLowerCase().indexOf(TOOL_CLOSE);
+        if (closeIdx < 0) return;
+        const block = pending.slice(0, closeIdx + TOOL_CLOSE.length);
+        pending = pending.slice(closeIdx + TOOL_CLOSE.length);
+        inToolTag = false;
+        const calls = parseToolCalls(block, tools);
+        if (calls.length) {
+          emittedAnything = true;
+          enqueue(controller, onToolCalls(calls));
+        } else {
+          flushText(controller, block);
+        }
+        continue;
+      }
+
+      const openIdx = pending.toLowerCase().indexOf(TOOL_OPEN);
+      if (openIdx >= 0) {
+        if (openIdx > 0) flushText(controller, pending.slice(0, openIdx));
+        pending = pending.slice(openIdx);
+        inToolTag = true;
+        continue;
+      }
+
+      const holdLen = tools.length ? partialOpenTagLength(pending) : 0;
+      const safeLen = pending.length - holdLen;
+      if (safeLen > 0) {
+        flushText(controller, pending.slice(0, safeLen));
+        pending = pending.slice(safeLen);
+      }
+      return;
+    }
+  };
+
+  const finalize = (controller) => {
+    if (pending) {
+      if (tools.length && (inToolTag || holdingLeadingJson)) {
+        const calls = parseToolCalls(pending, tools);
+        if (calls.length) {
+          emittedAnything = true;
+          enqueue(controller, onToolCalls(calls));
+        } else {
+          flushText(controller, pending);
+        }
+      } else {
+        flushText(controller, pending);
+      }
+      pending = "";
+    }
+    enqueue(controller, onDone());
+    controller.close();
+  };
+
+  return new ReadableStream({
+    start(controller) {
+      if (onStart) enqueue(controller, onStart());
+    },
+    async pull(controller) {
+      try {
+        while (true) {
+          const newline = sseBuffer.indexOf("\n");
+          if (newline >= 0) {
+            const line = sseBuffer.slice(0, newline).trim();
+            sseBuffer = sseBuffer.slice(newline + 1);
+            if (!line || !line.startsWith("data:")) continue;
+            const raw = line.slice(5).trim();
+            if (!raw || raw === "[DONE]") continue;
+            let event;
+            try { event = JSON.parse(raw); } catch { continue; }
+            if (typeof event.text === "string" && event.text) handleChunkText(controller, event.text);
+            if (event.done) {
+              finalize(controller);
+              return;
+            }
+            continue;
+          }
+          const { value, done } = await reader.read();
+          if (done) {
+            finalize(controller);
+            return;
+          }
+          sseBuffer += value;
+        }
+      } catch {
+        controller.error(new Error("DarkPs stream failed"));
+      }
+    },
+    async cancel() { await reader.cancel(); },
+  });
+}

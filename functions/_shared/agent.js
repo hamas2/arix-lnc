@@ -130,7 +130,9 @@ export function agentSystemContext(tools, toolChoice = "auto") {
     choiceRule = `You must call the tool "${normalizedChoice.slice(9)}" with valid JSON arguments.`;
   }
   return [
-    "You are connected to an agent runtime with tools (files, terminal, browser, search, etc.).",
+    "You are Arix, a fast, precise, and friendly senior software engineer connected to an agent runtime with tools (files, terminal, browser, search).",
+    "Explore efficiently: exclude build/, app/build/, node_modules/, .git/, and cache folders when listing or searching files. Never invent paths or outputs.",
+    "Use real newlines and clean Markdown in your prose (never output literal \\n escapes).",
     "When a tool is needed, respond with one or more lines in this exact format using strict valid JSON (double quotes on all keys and string values) and no surrounding markdown:",
     "<tool_call>{\"name\":\"tool_name\",\"arguments\":{}}</tool_call>",
     choiceRule,

@@ -10,6 +10,14 @@ function parseCookies(header = "") {
 
 const clean = (value) => (typeof value === "string" ? value.trim() : "");
 
+async function logMeEvent(env, step, detail = "") {
+  try {
+    if (!env.DB) return;
+    await env.DB.prepare("INSERT INTO auth_events (created_at, step, detail) VALUES (?, ?, ?)")
+      .bind(new Date().toISOString(), String(step).slice(0, 60), String(detail).slice(0, 200)).run();
+  } catch { /* diagnostics must never break login */ }
+}
+
 export async function onRequestGet({ request, env }) {
   const { user, reason } = await verifySession(request, env);
   const githubEnabled = Boolean(
@@ -23,6 +31,12 @@ export async function onRequestGet({ request, env }) {
   const cookies = parseCookies(request.headers.get("cookie") || "");
 
   if (!user) {
+    // Log only when the browser actually sent session/oauth artifacts, to avoid noise from anonymous visits.
+    if (cookies.arix_session || cookies.arix_auth_status) {
+      const raw = cookies.arix_session || "";
+      const parts = raw ? raw.split(".") : [];
+      await logMeEvent(env, "me_fail", `reason=${reason} has_session=${Boolean(raw)} parts=${parts.length} status=${cookies.arix_auth_status || ""} ua=${(request.headers.get("user-agent") || "").slice(0, 40)}`);
+    }
     return json({
       authenticated: false,
       github_enabled: githubEnabled,

@@ -15,19 +15,34 @@ function parseCookies(header = "") {
   }).filter(([key]) => key));
 }
 
+// Lightweight diagnostics (status codes only, no emails/tokens) so login failures can be traced.
+async function logAuthEvent(env, step, detail = "") {
+  try {
+    if (!env.DB) return;
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS auth_events (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, step TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '')"
+    ).run();
+    await env.DB.prepare("INSERT INTO auth_events (created_at, step, detail) VALUES (?, ?, ?)")
+      .bind(new Date().toISOString(), String(step).slice(0, 60), String(detail).slice(0, 200)).run();
+  } catch { /* diagnostics must never break login */ }
+}
+
 const AUTH_STATUS_COOKIE = "arix_auth_status";
 
 const statusCookie = (code, secure) =>
   `${AUTH_STATUS_COOKIE}=${encodeURIComponent(code)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=300${secure}`;
 
-const backToGate = (code, secure) => new Response(null, {
-  status: 302,
-  headers: {
-    location: `/?auth_error=${encodeURIComponent(code)}#keys`,
-    "set-cookie": statusCookie(code, secure),
-    "cache-control": "no-store",
-  },
-});
+const backToGate = (env, code, secure) => {
+  logAuthEvent(env, "fail", code);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: `/?auth_error=${encodeURIComponent(code)}#keys`,
+      "set-cookie": statusCookie(code, secure),
+      "cache-control": "no-store",
+    },
+  });
+};
 
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
@@ -37,12 +52,15 @@ export async function onRequestGet({ request, env }) {
   const cookies = parseCookies(request.headers.get("cookie") || "");
   const expectedState = cookies.arix_oauth_state || "";
 
-  if (!code || !state || !expectedState || state !== expectedState) return backToGate("oauth_state", secure);
+  logAuthEvent(env, "callback_hit", `code=${code ? "yes" : "no"} state=${state ? "yes" : "no"} state_cookie=${expectedState ? "yes" : "no"} match=${Boolean(state && expectedState && state === expectedState)}`);
+
+  if (!code || !state || !expectedState || state !== expectedState) return backToGate(env, "oauth_state", secure);
 
   const clientId = clean(env.GITHUB_CLIENT_ID);
   const clientSecret = clean(env.GITHUB_CLIENT_SECRET);
   const sessionSecret = clean(env.SESSION_SECRET);
   if (!clientId || !clientSecret || !env.DB || sessionSecret.length < 32) {
+    logAuthEvent(env, "config_missing", `id=${Boolean(clientId)} secret=${Boolean(clientSecret)} db=${Boolean(env.DB)} session=${sessionSecret.length}`);
     return json({ error: "GitHub OAuth not configured." }, 503);
   }
 
@@ -60,8 +78,11 @@ export async function onRequestGet({ request, env }) {
     const tokenData = await tokenResp.json().catch(() => ({}));
     const accessToken = tokenData.access_token;
     if (!accessToken) {
-      return backToGate(tokenData.error === "incorrect_client_credentials" ? "oauth_credentials" : "oauth_token", secure);
+      const errCode = String(tokenData.error || `http_${tokenResp.status}`);
+      logAuthEvent(env, "token_error", errCode);
+      return backToGate(env, errCode === "incorrect_client_credentials" ? "oauth_credentials" : "oauth_token", secure);
     }
+    logAuthEvent(env, "token_ok");
 
     const ghHeaders = {
       authorization: `Bearer ${accessToken}`,
@@ -69,7 +90,10 @@ export async function onRequestGet({ request, env }) {
       "user-agent": "arix-gateway",
     };
     const userResp = await fetch("https://api.github.com/user", { headers: ghHeaders });
-    if (!userResp.ok) return backToGate("oauth_user", secure);
+    if (!userResp.ok) {
+      logAuthEvent(env, "github_user_error", `http_${userResp.status}`);
+      return backToGate(env, "oauth_user", secure);
+    }
     const ghUser = await userResp.json();
 
     let email = typeof ghUser.email === "string" ? ghUser.email.trim().toLowerCase() : "";
@@ -81,6 +105,8 @@ export async function onRequestGet({ request, env }) {
           ? (emails.find((e) => e.primary && e.verified) || emails.find((e) => e.verified) || emails[0])
           : null;
         if (primary?.email) email = String(primary.email).trim().toLowerCase();
+      } else {
+        logAuthEvent(env, "github_emails_error", `http_${emailsResp.status}`);
       }
     }
     if (!email) {
@@ -91,6 +117,7 @@ export async function onRequestGet({ request, env }) {
 
     let user;
     let newRawKey = "";
+    let userCreated = false;
     try {
       await ensureAuthSchema(env.DB);
       user = await env.DB.prepare("SELECT id, name, email, created_at FROM users WHERE email = ?")
@@ -104,26 +131,27 @@ export async function onRequestGet({ request, env }) {
         await env.DB.prepare("INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)")
           .bind(userId, displayName, email, passwordMarker, createdAt).run();
         user = { id: userId, name: displayName, email, created_at: createdAt };
+        userCreated = true;
 
         newRawKey = `arix_live_${randomToken(32)}`;
         await env.DB.prepare("INSERT INTO api_keys (id, user_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
           .bind(crypto.randomUUID(), userId, "GitHub Key", newRawKey.slice(0, 18), await sha256(newRawKey), createdAt).run();
       }
     } catch (dbError) {
+      logAuthEvent(env, "db_error", String(dbError?.message || dbError));
       // If a concurrent first login already created the user, reuse that row.
       try {
         user = await env.DB.prepare("SELECT id, name, email, created_at FROM users WHERE email = ?")
           .bind(email).first();
       } catch { /* ignore */ }
-      if (!user) {
-        console.error("github_callback_db_error", dbError);
-        return backToGate("db", secure);
-      }
+      if (!user) return backToGate(env, "db", secure);
       newRawKey = "";
+      userCreated = false;
     }
+    logAuthEvent(env, "db_ok", userCreated ? "new_user" : "existing_user");
 
     const headers = new Headers({
-      location: "/#keys",
+      location: "/?auth=ok#keys",
       "cache-control": "no-store",
     });
     headers.append("set-cookie", await createUserSessionCookie(user.id, env, request));
@@ -132,9 +160,11 @@ export async function onRequestGet({ request, env }) {
     if (newRawKey) {
       headers.append("set-cookie", `arix_new_key=${encodeURIComponent(newRawKey)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=120${secure}`);
     }
+    await logAuthEvent(env, "success", userCreated ? "new_user" : "existing_user");
     return new Response(null, { status: 302, headers });
   } catch (error) {
+    logAuthEvent(env, "exception", String(error?.message || error));
     console.error("github_callback_error", error);
-    return backToGate("oauth_failed", secure);
+    return backToGate(env, "oauth_failed", secure);
   }
 }

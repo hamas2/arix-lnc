@@ -13,10 +13,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/css/styles.css?v=20270101-0920">
-  <script src="/assets/js/app.js?v=20270101-0920" defer></script>
+  <link rel="stylesheet" href="/assets/css/styles.css?v=20270101-0955">
+  <script src="/assets/js/app.js?v=20270101-0955" defer></script>
 </head>
-<body>
+<body class="home-page">
   <a class="skip-link" href="#main">انتقل للمحتوى</a>
   <header class="site-header" id="top">
     <div class="container nav-wrap">
@@ -27,9 +27,9 @@
       <nav class="main-nav" aria-label="التنقل الرئيسي">
         <a href="#models">النماذج</a>
         <a href="#connect">طريقة الربط</a>
-        <a href="#keys">المفاتيح</a>
+        <a href="/login">المفاتيح</a>
       </nav>
-      <a class="nav-action" href="#keys">لوحة المفاتيح <span aria-hidden="true">↗</span></a>
+      <a class="nav-action" href="/login">لوحة المفاتيح <span aria-hidden="true">↗</span></a>
     </div>
   </header>
 
@@ -40,7 +40,7 @@
         <h1 id="hero-title">مفتاح واحد.<br><span>نماذجك بكل مكان.</span></h1>
         <p class="hero-lede">واجهة API موحّدة ومتوافقة مع OpenAI. أنشئ مفتاحك، اختر نموذج Arix، واستخدمه في أي تطبيق يقبل <bdi>Base URL</bdi> مخصصًا.</p>
         <div class="hero-actions">
-          <a class="button button-primary" href="#keys">أنشئ مفتاح API <span aria-hidden="true">←</span></a>
+          <a class="button button-primary" href="/login">أنشئ مفتاح API <span aria-hidden="true">←</span></a>
           <a class="button button-quiet" href="#connect">شوف طريقة الربط <span aria-hidden="true">↓</span></a>
         </div>
         <div class="hero-proof" aria-label="معلومات الخدمة">
@@ -94,13 +94,13 @@
 
     <section class="connect-section section-pad" id="connect">
       <div class="container connect-grid">
-        <div class="connect-copy"><p class="eyebrow">02 / ربط سريع</p><h2>نفس المفاتيح.<br><span>بيئات أكثر.</span></h2><p>بدّل عنوان الخدمة ومفتاحك واسم النموذج. صيغة الطلب متوافقة مع واجهة OpenAI للمحادثات، وتدعم الردود المتدفقة.</p><a class="text-link" href="#keys">أنشئ مفتاحك الأول <span aria-hidden="true">↙</span></a></div>
+        <div class="connect-copy"><p class="eyebrow">02 / ربط سريع</p><h2>نفس المفاتيح.<br><span>بيئات أكثر.</span></h2><p>بدّل عنوان الخدمة ومفتاحك واسم النموذج. صيغة الطلب متوافقة مع واجهة OpenAI للمحادثات، وتدعم الردود المتدفقة.</p><a class="text-link" href="/login">أنشئ مفتاحك الأول <span aria-hidden="true">↙</span></a></div>
         <div class="code-window" dir="ltr">
           <div class="code-top"><div class="window-lights"><i></i><i></i><i></i></div><span>Python · OpenAI SDK</span><button type="button" class="copy-code" data-copy-target="python-example">نسخ المثال</button></div>
           <pre id="python-example"><code><span class="code-muted"># Point the SDK to your Arix domain</span>
 client = OpenAI(
     api_key=<span class="code-string">"arix_live_your_key"</span>,
-    base_url=<span class="code-string">"https://your-domain/v1"</span>,
+    base_url=<span class="code-string">"https://arix.us.ci/v1"</span>,
 )
 
 reply = client.chat.completions.create(
@@ -118,7 +118,7 @@ print(reply.choices[0].message.content)</code></pre>
 
     <section class="keys-section section-pad" id="keys">
       <div class="container keys-layout">
-        <div class="keys-intro"><p class="eyebrow">03 / لوحة التحكم</p><h2>مفتاحك،<br><span>تحت سيطرتك.</span></h2><p>سجّل دخول الإدارة حتى تنشئ مفاتيحك وتلغيها. المفتاح الكامل يظهر مرة واحدة وقت الإنشاء.</p><div class="security-note"><span class="security-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></span><p><b>مفاتيح محفوظة بأمان</b><br>نخزن بصمة المفتاح فقط؛ ما نكدر نعرضه مرة ثانية بعد ما تغادر شاشة الإنشاء.</p></div></div>
+        <div class="keys-intro"><p class="eyebrow">03 / لوحة التحكم</p><h2>مفتاحك،<br><span>تحت سيطرتك.</span></h2><p>سجّل دخولك من صفحة GitHub المخصصة حتى تنشئ مفاتيحك وتديرها بأمان.</p><div class="security-note"><span class="security-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></span><p><b>صفحة دخول مستقلة</b><br>بعد تسجيل GitHub ترجع للرئيسية وتبقى جلستك محفوظة.</p></div></div>
 
         <div class="dashboard-card" aria-live="polite">
           <div class="dashboard-head"><div><span class="dash-kicker">ARIX CONTROL</span><h3 id="dashboard-title">دخول الإدارة</h3></div><span class="dash-lock" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V8a5 5 0 0 1 10 0v3"/></svg></span></div>

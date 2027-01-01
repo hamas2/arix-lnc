@@ -37,7 +37,7 @@ const backToGate = (env, code, secure) => {
   return new Response(null, {
     status: 302,
     headers: {
-      location: `/?auth_error=${encodeURIComponent(code)}#keys`,
+      location: `/login?auth_error=${encodeURIComponent(code)}`,
       "set-cookie": statusCookie(code, secure),
       "cache-control": "no-store",
     },
@@ -184,7 +184,7 @@ export async function onRequestGet({ request, env }) {
     }
 
     const headers = new Headers({
-      location: loginToken ? `/#auth=${loginToken}` : "/?auth=ok#keys",
+      location: loginToken ? `/login#auth=${loginToken}` : "/?auth=ok",
       "cache-control": "no-store",
     });
     headers.append("set-cookie", await createUserSessionCookie(user.id, env, request));

@@ -45,6 +45,8 @@ export async function onRequestGet({ request, env }) {
     }, 200, { "cache-control": "no-store" });
   }
 
+  await logMeEvent(env, "me_ok", `user=${user.id.slice(0, 8)} has_key_cookie=${Boolean(cookies.arix_new_key)}`);
+
   const headers = new Headers({ "cache-control": "no-store" });
   let oneTimeKey = null;
   if (cookies.arix_new_key) {

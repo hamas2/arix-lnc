@@ -119,9 +119,15 @@ function partialTagLength(text, tag) {
   return 0;
 }
 
+const BARE_TOOL_START = /^\s*\{\s*"?(?:name|function|tool_calls|cmd|command|path|query)"?\s*:/i;
+
+function looksLikeBareToolLine(text) {
+  return BARE_TOOL_START.test(text);
+}
+
 /**
  * Streams DarkPs SSE chunks in real time while holding back only <tool_call>...</tool_call>
- * blocks (or a leading raw JSON tool block) and routing <think>...</think> blocks to onThinking.
+ * blocks (or bare single-line JSON tool calls) and routing <think>...</think> blocks to onThinking.
  */
 export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStart, onText, onThinking, onToolCalls, onDone }) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -130,7 +136,7 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
   let pending = "";
   let inToolTag = false;
   let inThinkTag = false;
-  let holdingLeadingJson = null;
+  let inBareJsonLine = false;
   let emittedAnything = false;
   let sawRealNewline = false;
 
@@ -159,18 +165,6 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
 
   const handleChunkText = (controller, chunk) => {
     pending += chunk;
-    if (holdingLeadingJson === null && !emittedAnything && tools.length) {
-      const trimmed = pending.trimStart();
-      if (!trimmed) return;
-      holdingLeadingJson = trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("```");
-    }
-    if (holdingLeadingJson) {
-      if (pending.length > 4000) {
-        holdingLeadingJson = false;
-      } else {
-        return;
-      }
-    }
 
     while (pending.length) {
       if (inThinkTag) {
@@ -206,34 +200,78 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
         continue;
       }
 
+      if (inBareJsonLine) {
+        const nlIdx = pending.indexOf("\n");
+        if (nlIdx < 0 && pending.length < 4000) return;
+        const line = nlIdx >= 0 ? pending.slice(0, nlIdx) : pending;
+        pending = nlIdx >= 0 ? pending.slice(nlIdx + 1) : "";
+        inBareJsonLine = false;
+        const calls = parseToolCalls(line, tools);
+        if (calls.length) {
+          emittedAnything = true;
+          enqueue(controller, onToolCalls(calls));
+        } else {
+          flushText(controller, nlIdx >= 0 ? `${line}\n` : line);
+        }
+        continue;
+      }
+
       const lower = pending.toLowerCase();
       const toolIdx = tools.length ? lower.indexOf(TOOL_OPEN) : -1;
       const thinkIdx = lower.indexOf(THINK_OPEN);
+      let bareIdx = -1;
+      if (tools.length) {
+        if (looksLikeBareToolLine(pending)) {
+          bareIdx = 0;
+        } else {
+          const braceAfterNl = pending.search(/\n\s*\{/);
+          if (braceAfterNl >= 0 && looksLikeBareToolLine(pending.slice(braceAfterNl + 1))) {
+            bareIdx = braceAfterNl + 1;
+          }
+        }
+      }
+
       let nextIdx = -1;
       let nextKind = "";
-      if (toolIdx >= 0 && (thinkIdx < 0 || toolIdx < thinkIdx)) {
+      if (toolIdx >= 0) {
         nextIdx = toolIdx;
         nextKind = "tool";
-      } else if (thinkIdx >= 0) {
+      }
+      if (thinkIdx >= 0 && (nextIdx < 0 || thinkIdx < nextIdx)) {
         nextIdx = thinkIdx;
         nextKind = "think";
       }
+      if (bareIdx >= 0 && (nextIdx < 0 || bareIdx < nextIdx)) {
+        nextIdx = bareIdx;
+        nextKind = "bare";
+      }
+
       if (nextIdx >= 0) {
         if (nextIdx > 0) flushText(controller, pending.slice(0, nextIdx));
         if (nextKind === "think") {
           pending = pending.slice(nextIdx + THINK_OPEN.length);
           inThinkTag = true;
-        } else {
+        } else if (nextKind === "tool") {
           pending = pending.slice(nextIdx);
           inToolTag = true;
+        } else {
+          pending = pending.slice(nextIdx);
+          inBareJsonLine = true;
         }
         continue;
       }
 
+      // If trailing text looks like the start of a bare JSON line (e.g. `{"na`), wait for more bytes
+      let holdBare = 0;
+      if (tools.length) {
+        const lastNl = pending.lastIndexOf("\n");
+        const tail = lastNl >= 0 ? pending.slice(lastNl + 1) : pending;
+        if (/^\s*\{[^}\n]{0,24}$/.test(tail)) holdBare = tail.length;
+      }
       const holdTool = tools.length ? partialTagLength(pending, TOOL_OPEN) : 0;
       const holdThink = partialTagLength(pending, THINK_OPEN);
       const holdEscape = (!sawRealNewline && pending.endsWith("\\")) ? 1 : 0;
-      const holdLen = Math.max(holdTool, holdThink, holdEscape);
+      const holdLen = Math.max(holdTool, holdThink, holdEscape, holdBare);
       const safeLen = pending.length - holdLen;
       if (safeLen > 0) {
         flushText(controller, pending.slice(0, safeLen));
@@ -247,7 +285,7 @@ export function streamDarkPsSmart(response, { tools = [], parseToolCalls, onStar
     if (pending) {
       if (inThinkTag) {
         flushThinking(controller, pending);
-      } else if (tools.length && (inToolTag || holdingLeadingJson)) {
+      } else if (tools.length && (inToolTag || inBareJsonLine || looksLikeBareToolLine(pending))) {
         const calls = parseToolCalls(pending, tools);
         if (calls.length) {
           emittedAnything = true;

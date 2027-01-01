@@ -1,10 +1,10 @@
 export const MODELS = [
-  { id: "arix-nova-v1", label: "Arix Nova (Gemma 4 / DeepSeek R1)", source: "gemma4:e4b", darkPsModel: "deepseek_r1", host: "second", supportsThinking: true, supportsVision: true, nativeTools: true, contextLength: 200000, maxOutputTokens: 65536 },
-  { id: "arix-forge-v1", label: "Arix Forge (Qwen3 Coder 30B)", source: "qwen3-coder-abliterated-64k:latest", darkPsModel: "deepseek/deepseek-v3", host: "second", supportsThinking: true, supportsVision: true, nativeTools: true, contextLength: 200000, maxOutputTokens: 65536 },
-  { id: "arix-orbit-v1", label: "Arix Orbit (Qwen 2.5 14B)", source: "qwen2.5:14b", darkPsModel: "google/gemini-2.5-flash-lite", host: "second", supportsThinking: true, supportsVision: true, nativeTools: true, contextLength: 256000, maxOutputTokens: 65536 },
-  { id: "arix-halo-v1", label: "Arix Halo (Qwen 2.5 7B Fast)", source: "qwen2.5:7b", darkPsModel: "x-ai/grok-4-fast", host: "second", supportsThinking: true, supportsVision: true, nativeTools: true, contextLength: 200000, maxOutputTokens: 65536 },
-  { id: "arix-pulse-v1", label: "Arix Pulse (Pool Qwen3 30B)", source: "pool-qwen3:latest", darkPsModel: "openai/gpt-5-nano", host: "second", supportsThinking: true, supportsVision: true, nativeTools: true, contextLength: 200000, maxOutputTokens: 65536 },
-  { id: "arix-vertex-v1", label: "Arix Vertex (Pool Qwen4 40B)", source: "pool-qwen4:latest", darkPsModel: "deepseek_r1", host: "second", supportsThinking: true, supportsVision: true, nativeTools: true, contextLength: 200000, maxOutputTokens: 65536 },
+  { id: "arix-nova-v1", label: "Arix Nova", source: "smollm2:135m", darkPsModel: "deepseek_r1", host: "second", supportsThinking: true, supportsVision: true, contextLength: 200000, maxOutputTokens: 65536 },
+  { id: "arix-forge-v1", label: "Arix Forge", source: "qwen2.5:7b", darkPsModel: "deepseek/deepseek-v3", host: "second", supportsThinking: true, supportsVision: true, contextLength: 200000, maxOutputTokens: 65536 },
+  { id: "arix-orbit-v1", label: "Arix Orbit", source: "qwen2.5:14b", darkPsModel: "google/gemini-2.5-flash-lite", host: "second", supportsThinking: true, supportsVision: true, contextLength: 256000, maxOutputTokens: 65536 },
+  { id: "arix-halo-v1", label: "Arix Halo", source: "gemma4:e4b", darkPsModel: "x-ai/grok-4-fast", host: "second", supportsThinking: true, supportsVision: true, contextLength: 200000, maxOutputTokens: 65536 },
+  { id: "arix-pulse-v1", label: "Arix Pulse", source: "pool-qwen3:latest", darkPsModel: "openai/gpt-5-nano", host: "second", supportsThinking: true, supportsVision: true, contextLength: 200000, maxOutputTokens: 65536 },
+  { id: "arix-vertex-v1", label: "Arix Vertex", source: "pool-qwen4:latest", darkPsModel: "deepseek_r1", host: "second", supportsThinking: true, supportsVision: true, contextLength: 200000, maxOutputTokens: 65536 },
 ];
 
 export const UPSTREAMS = {

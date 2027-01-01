@@ -316,6 +316,16 @@ export function parseToolCalls(text, tools) {
       tryPushCalls(trimmed, names, calls, tools);
     }
   }
+  if (!calls.length) {
+    const lines = text.split(/\r?\n/);
+    for (const line of lines) {
+      if (calls.length >= 16) break;
+      const t = line.trim();
+      if (t.startsWith("{") && t.endsWith("}") && /"?(?:name|function|tool_calls|cmd|command|path|query)"?\s*:/i.test(t)) {
+        tryPushCalls(t, names, calls, tools);
+      }
+    }
+  }
   return calls;
 }
 
